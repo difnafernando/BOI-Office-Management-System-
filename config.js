@@ -7,5 +7,5 @@
 //  to the shared data automatically.
 // ============================================================
 window.IVS_CONFIG = {
-  firebaseUrl: ''
+  firebaseUrl: 'file:///C:/Users/User/Desktop/ivs-office-manager%20(2)/ivs-office-manager.html'
 };
