@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IVS Office Manager</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f3a8a">
+<script type="module">
+  // Loads the on-device AI engine in the background. If this fails (no
+  // internet on first load, or the browser/computer doesn't support it),
+  // window.__webllmPromise resolves to null and the app quietly falls back
+  // to the built-in keyword search instead.
+  window.__webllmPromise = import('https://esm.run/@mlc-ai/web-llm')
+    .then(mod => mod)
+    .catch(() => null);
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- LOGIN -->
+  <div id="loginScreen" class="screen active">
+    <div class="login-card">
+      <div class="login-mark">IVS</div>
+      <h1>IVS Office Manager</h1>
+      <p class="sub">Investor Service Department</p>
+      <div class="field">
+        <label for="loginUser">User ID</label>
+        <input id="loginUser" autocomplete="username">
+      </div>
+      <div class="field">
+        <label for="loginPass">Password</label>
+        <input id="loginPass" type="password" autocomplete="current-password">
+      </div>
+      <button class="btn block" onclick="handleLogin()">Sign in</button>
+      <div class="error-msg" id="loginError"></div>
+      <p class="hint">Sign in with your own user ID. The admin can create user IDs for staff.</p>
+    </div>
+  </div>
+
+  <!-- MAIN -->
+  <div id="mainScreen" class="screen">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">IVS</div>
+        <div class="brand-text">IVS Office Manager<span>Investor Service Dept.</span></div>
+      </div>
+      <nav>
+        <button class="unit-btn active" data-unit="visa" onclick="switchUnit('visa')">Visa Unit</button>
+        <button class="unit-btn" data-unit="documentation" onclick="switchUnit('documentation')">Documentation Unit</button>
+        <button class="unit-btn" data-unit="verification" onclick="switchUnit('verification')">Verification Unit</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="admin-only" onclick="openLog()">Activity log</button>
+        <button class="admin-only" onclick="openUsers()">Manage users</button>
+        <button onclick="openSettings()">Account settings</button>
+        <button onclick="openSyncSettings()">Shared storage setup</button>
+        <button onclick="openGeminiSettings()">AI (Gemini) setup</button>
+        <button onclick="handleLogout()">Log out</button>
+      </div>
+    </aside>
+    <main>
+      <header class="page-head">
+        <div>
+          <h2 id="unitTitle">Visa Unit</h2>
+          <p id="unitSub">13 task slots. Add a title and steps for each task your team performs, then save.</p>
+        </div>
+      </header>
+      <div class="status-bar" id="statusBar">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusText">Checking connection...</span>
+        <button class="btn ghost small" onclick="manualRefresh()">Refresh</button>
+      </div>
+      <div class="task-list" id="taskList"></div>
+      <div class="add-task-row">
+        <button class="add-task-btn" onclick="addTask()">+ Add another task</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- FLOATING ASK BUBBLE -->
+  <button class="ask-fab" id="askFab" onclick="openAsk()" style="display:none;">
+    <span class="fab-icon">&#128172;</span> Ask about tasks
+  </button>
+
+  <!-- USERS MODAL -->
+  <div class="modal" id="usersModal">
+    <div class="modal-card">
+      <h3>Manage users</h3>
+      <div id="userList"></div>
+      <div class="field" style="margin-top:14px;"><label for="nuUser">New user ID</label><input id="nuUser"></div>
+      <div class="field"><label for="nuPass">Password</label><input id="nuPass" type="password"></div>
+      <div class="success-msg" id="usersMsg"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeUsers()">Close</button>
+        <button class="btn" onclick="addUser()">Add user</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ACTIVITY LOG MODAL -->
+  <div class="modal" id="logModal">
+    <div class="modal-card wide">
+      <h3>Activity log</h3>
+      <div class="field"><label for="logFilter">Show activity of</label><select id="logFilter" onchange="renderLog()" style="padding:7px;border:1px solid var(--line);border-radius:6px;"></select></div>
+      <div class="log-wrap"><table class="log-table"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody id="logBody"></tbody></table></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="openLog()">Refresh</button>
+        <button class="btn" onclick="closeLog()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div class="modal" id="settingsModal">
+    <div class="modal-card">
+      <h3>Account settings</h3>
+      <div class="field">
+        <label for="curPass">Current password</label>
+        <input id="curPass" type="password">
+      </div>
+      <div class="field">
+        <label for="newUser">New user ID (leave blank to keep current)</label>
+        <input id="newUser">
+      </div>
+      <div class="field">
+        <label for="newPass">New password (leave blank to keep current)</label>
+        <input id="newPass" type="password">
+      </div>
+      <div class="success-msg" id="settingsMsg"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeSettings()">Cancel</button>
+        <button class="btn" onclick="saveSettings()">Save changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GEMINI AI SETTINGS MODAL -->
+  <div class="modal" id="geminiModal">
+    <div class="modal-card">
+      <h3>AI (Gemini) setup</h3>
+      <p style="font-size:13px;color:var(--muted);margin-top:-8px;">
+        Paste a free Google Gemini API key here for stronger AI answers in "Ask about tasks" (needs
+        internet). This is stored only on this computer. Without a key, Ask still works using the
+        on-device AI or the built-in search. See README.txt for how to get a free key.
+      </p>
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API key</label>
+        <textarea id="geminiKeyInput" class="config-url" placeholder="Paste your API key here"></textarea>
+      </div>
+      <div class="success-msg" id="geminiMsg"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeGeminiSettings()">Cancel</button>
+        <button class="btn" onclick="saveGeminiSettings()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SYNC SETTINGS MODAL -->
+  <div class="modal" id="syncModal">
+    <div class="modal-card">
+      <h3>Shared storage setup</h3>
+      <p style="font-size:13px;color:var(--muted);margin-top:-8px;">
+        Paste your Firebase Realtime Database URL here so this computer shares data with the rest of the office.
+        Only needs doing once per computer. See README.txt for how to create one (free).
+      </p>
+      <div class="field">
+        <label for="dbUrlInput">Database URL</label>
+        <textarea id="dbUrlInput" class="config-url" placeholder="https://your-project-default-rtdb.firebaseio.com"></textarea>
+      </div>
+      <div class="success-msg" id="syncMsg"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeSyncSettings()">Cancel</button>
+        <button class="btn" onclick="saveSyncSettings()">Save & connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ASK MODAL -->
+  <div class="modal" id="askModal">
+    <div class="modal-card ask-modal-card">
+      <h3>Ask about tasks</h3>
+      <p style="font-size:13px;color:var(--muted);margin-top:-10px;">
+        Ask anything about what's saved in Visa, Documentation, and Verification units. Answers are
+        based only on what's actually been typed and saved in this app - nothing outside it.
+      </p>
+      <div class="ask-ai-status" id="askAiStatus">Checking this computer for on-device AI support...</div>
+      <div class="ask-log" id="askLog">
+        <div class="ask-empty" id="askEmptyNote">No questions asked yet. Try something like "visa renewal steps" or a task name.</div>
+      </div>
+      <div class="ask-input-row">
+        <input id="askInput" placeholder="Ask a question..." onkeydown="if(event.key==='Enter'){sendAskQuestion();}">
+        <button class="btn small" onclick="sendAskQuestion()">Ask</button>
+        <button class="btn ghost small" onclick="closeAsk()">Close</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
