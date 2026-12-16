@@ -435,7 +435,7 @@ async function openLog(){
   const local = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
 
   logEntries = [...remote, ...local].sort(
-    (a,b) => new Date(b.t) - new Date(a.t)
+    (a,b)=> new Date(b.t) - new Date(a.t)
   );
 
   const sel = document.getElementById('logFilter');
@@ -752,12 +752,953 @@ function switchUnit(key){
   renderTasks();
 }
 
-// ============================================================
-// IVS SMART ASSISTANT
-// Part 1 of 2
-// Keeps the existing app functions and adds verified app
-// knowledge and task completeness checking.
-// ============================================================
+// ---------- Rendering ----------
+
+function renderTasks(){
+  const list = document.getElementById('taskList');
+  list.innerHTML = '';
+
+  data[activeUnit].forEach((task, idx) => {
+    list.appendChild(buildTaskCard(task, idx));
+  });
+}
+
+function buildTaskCard(taskRaw, idx){
+  const task = normalizeTask(taskRaw);
+  data[activeUnit][idx] = task;
+
+  const card = document.createElement('div');
+  card.className = 'task-card';
+
+  const top = document.createElement('div');
+  top.className = 'task-top';
+
+  const num = document.createElement('div');
+  num.className = 'task-num';
+  num.textContent = String(idx+1).padStart(2,'0');
+
+  const titleInput = document.createElement('textarea');
+  titleInput.className = 'task-title-input';
+  titleInput.placeholder = 'Add task name...';
+  titleInput.value = task.title;
+  titleInput.rows = 1;
+
+  const autoGrow = (el) => {
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+  };
+
+  titleInput.oninput = (e) => {
+    data[activeUnit][idx].title = e.target.value;
+    autoGrow(e.target);
+  };
+
+  titleInput.onkeydown = (e) => {
+    if(e.key === 'Enter') e.preventDefault();
+  };
+
+  setTimeout(() => autoGrow(titleInput), 0);
+
+  const savedTag = document.createElement('div');
+  savedTag.className = 'saved-tag';
+  savedTag.textContent = task.updated
+    ? ('Saved ' + new Date(task.updated).toLocaleString())
+    : 'Not saved yet';
+
+  top.appendChild(num);
+  top.appendChild(titleInput);
+  top.appendChild(savedTag);
+  card.appendChild(top);
+
+  card.appendChild(buildTaskNotepadSection(
+    idx, 'intro', 'What is this task?',
+    'Introduction',
+    'Write a short introduction - what this task is and why it is done...'
+  ));
+
+  card.appendChild(buildTaskNotepadSection(
+    idx, 'responsibilities', 'Responsibilities',
+    'Responsibilities',
+    'Write who is responsible for what in this task...'
+  ));
+
+  card.appendChild(buildTaskNotepadSection(
+    idx, 'tools', 'Tools',
+    'Tools',
+    'List the tools, systems, forms or documents needed for this task...'
+  ));
+
+  const stepsHeader = document.createElement('div');
+  stepsHeader.className = 'steps-header';
+
+  const stepsTitle = document.createElement('span');
+  stepsTitle.className = 'steps-title';
+  stepsTitle.textContent = 'Procedure Steps';
+
+  const stepsCount = document.createElement('span');
+  stepsCount.className = 'steps-count';
+  stepsCount.textContent = task.steps.length +
+    (task.steps.length === 1 ? ' step' : ' steps');
+
+  stepsHeader.appendChild(stepsTitle);
+  stepsHeader.appendChild(stepsCount);
+  card.appendChild(stepsHeader);
+
+  if(task.steps.length === 0){
+    const note = document.createElement('div');
+    note.className = 'empty-note';
+    note.textContent = 'No steps added yet.';
+    card.appendChild(note);
+  }
+
+  task.steps.forEach((step, sIdx) => {
+    const stepKey = activeUnit + ':' + idx + ':' + sIdx;
+
+    const stepBlock = document.createElement('div');
+    stepBlock.className = 'step-block';
+
+    const row = document.createElement('div');
+    row.className = 'step-row';
+
+    const stepNum = document.createElement('div');
+    stepNum.className = 'step-num';
+    stepNum.textContent = sIdx + 1;
+
+    const stepInput = document.createElement('input');
+    stepInput.value = step.text;
+    stepInput.placeholder = 'Describe this step...';
+
+    stepInput.oninput = (e) => {
+      data[activeUnit][idx].steps[sIdx].text = e.target.value;
+    };
+
+    const hasExtra = !!(step.notesHtml && step.notesHtml.trim()) ||
+      step.photos.length > 0;
+
+    const notesToggle = document.createElement('button');
+    notesToggle.className = 'step-notes-toggle';
+    notesToggle.type = 'button';
+    notesToggle.textContent = openStepNotes.has(stepKey)
+      ? 'Hide notes'
+      : (hasExtra ? 'View notes' : '+ Notes');
+
+    notesToggle.onclick = () => {
+      if(openStepNotes.has(stepKey)){
+        openStepNotes.delete(stepKey);
+      }else{
+        openStepNotes.add(stepKey);
+      }
+      renderTasks();
+    };
+
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'step-remove';
+    removeBtn.innerHTML = '&times;';
+    removeBtn.title = 'Remove step';
+
+    removeBtn.onclick = () => {
+      data[activeUnit][idx].steps.splice(sIdx,1);
+      openStepNotes.delete(stepKey);
+      renderTasks();
+    };
+
+    row.appendChild(stepNum);
+    row.appendChild(stepInput);
+    row.appendChild(notesToggle);
+    row.appendChild(removeBtn);
+
+    stepBlock.appendChild(row);
+
+    if(openStepNotes.has(stepKey)){
+      stepBlock.appendChild(buildStepNotesPanel(idx, sIdx, step, stepKey));
+    }
+
+    card.appendChild(stepBlock);
+  });
+
+  const addStepBtn = document.createElement('button');
+  addStepBtn.className = 'btn ghost small';
+  addStepBtn.textContent = '+ Add step';
+
+  addStepBtn.onclick = () => {
+    data[activeUnit][idx].steps.push(normalizeStep(''));
+    renderTasks();
+  };
+
+  card.appendChild(addStepBtn);
+
+  const commentsLabel = document.createElement('div');
+  commentsLabel.className = 'section-label';
+  commentsLabel.textContent = 'Comments';
+  card.appendChild(commentsLabel);
+
+  if(task.comments.length === 0){
+    const note = document.createElement('div');
+    note.className = 'empty-note';
+    note.textContent = 'No comments yet.';
+    card.appendChild(note);
+  }
+
+  task.comments.forEach((c, cIdx) => {
+    const item = document.createElement('div');
+    item.className = 'comment-item';
+
+    const body = document.createElement('div');
+    body.className = 'c-body';
+
+    const meta = document.createElement('div');
+    meta.className = 'c-meta';
+    meta.textContent = c.date ? new Date(c.date).toLocaleString() : '';
+
+    const text = document.createElement('div');
+    text.textContent = c.text;
+
+    body.appendChild(meta);
+    body.appendChild(text);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'c-delete';
+    delBtn.innerHTML = '&times;';
+    delBtn.title = 'Delete comment';
+
+    delBtn.onclick = () => {
+      if(confirm('Delete this comment? This removes it everywhere it is shared.')){
+        data[activeUnit][idx].comments.splice(cIdx,1);
+        data[activeUnit][idx].updated = new Date().toISOString();
+
+        saveLocalData();
+        pushRemoteData({unit:activeUnit, idx});
+        renderTasks();
+      }
+    };
+
+    item.appendChild(body);
+    item.appendChild(delBtn);
+    card.appendChild(item);
+  });
+
+  const addRow = document.createElement('div');
+  addRow.className = 'comment-add';
+
+  const textarea = document.createElement('textarea');
+  textarea.placeholder = 'Write a comment...';
+
+  const addCommentBtn = document.createElement('button');
+  addCommentBtn.className = 'btn small';
+  addCommentBtn.textContent = 'Add comment';
+
+  addCommentBtn.onclick = () => {
+    const val = textarea.value.trim();
+    if(!val) return;
+
+    logAction(
+      'Added comment',
+      taskLabel(idx) + ': ' + val.slice(0,120)
+    );
+
+    data[activeUnit][idx].comments.push({
+      text:val,
+      date:new Date().toISOString()
+    });
+
+    data[activeUnit][idx].updated = new Date().toISOString();
+
+    saveLocalData();
+    pushRemoteData({unit:activeUnit, idx});
+    renderTasks();
+  };
+
+  addRow.appendChild(textarea);
+  addRow.appendChild(addCommentBtn);
+  card.appendChild(addRow);
+
+  // Attachments
+
+  const attachLabel = document.createElement('div');
+  attachLabel.className = 'section-label';
+  attachLabel.textContent = 'Attached PDFs';
+  card.appendChild(attachLabel);
+
+  if(task.attachments.length === 0){
+    const note = document.createElement('div');
+    note.className = 'empty-note';
+    note.textContent = 'No PDFs attached yet.';
+    card.appendChild(note);
+  }
+
+  task.attachments.forEach((att, aIdx) => {
+    const row = document.createElement('div');
+    row.className = 'attach-item';
+
+    const icon = document.createElement('span');
+    icon.className = 'attach-icon';
+    icon.textContent = 'PDF';
+
+    const name = document.createElement('span');
+    name.className = 'attach-name';
+    name.textContent = att.name || ('attachment-' + (aIdx+1) + '.pdf');
+    name.title = 'Open ' + name.textContent;
+    name.onclick = () => openAttachment(att);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.innerHTML = '&times;';
+    removeBtn.title = 'Remove attachment';
+
+    removeBtn.onclick = () => {
+      if(confirm('Remove "' + name.textContent + '" from this task?')){
+        logAction('Removed attachment', taskLabel(idx) + ': ' + name.textContent);
+
+        data[activeUnit][idx].attachments.splice(aIdx,1);
+        data[activeUnit][idx].updated = new Date().toISOString();
+
+        saveLocalData();
+        pushRemoteData({unit:activeUnit, idx});
+        renderTasks();
+      }
+    };
+
+    row.appendChild(icon);
+    row.appendChild(name);
+    row.appendChild(removeBtn);
+    card.appendChild(row);
+  });
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'application/pdf';
+  fileInput.multiple = true;
+  fileInput.style.display = 'none';
+  fileInput.onchange = (e) => attachPdfs(idx, e.target.files);
+  card.appendChild(fileInput);
+
+  const attachBtn = document.createElement('button');
+  attachBtn.className = 'btn ghost small';
+  attachBtn.textContent = '+ Attach PDF';
+  attachBtn.onclick = () => fileInput.click();
+  card.appendChild(attachBtn);
+
+  // Task actions
+
+  const actions = document.createElement('div');
+  actions.className = 'task-actions';
+
+  const saveBtn = document.createElement('button');
+  saveBtn.className = 'btn small';
+  saveBtn.textContent = 'Save';
+
+  saveBtn.onclick = () => {
+    const t = data[activeUnit][idx];
+
+    logAction(
+      'Saved task',
+      taskLabel(idx) + ' - ' + (t.steps||[]).length +
+      ' step(s): ' + JSON.stringify(t.steps||[]).slice(0,300)
+    );
+
+    data[activeUnit][idx].updated = new Date().toISOString();
+
+    saveLocalData();
+    pushRemoteData({unit:activeUnit, idx});
+    renderTasks();
+  };
+
+  const downloadBtn = document.createElement('button');
+  downloadBtn.className = 'btn ghost small';
+  downloadBtn.textContent = 'Download';
+  downloadBtn.onclick = () => downloadTask(activeUnit, idx);
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.className = 'btn danger small';
+  deleteBtn.textContent = 'Delete';
+
+  deleteBtn.onclick = () => {
+    const label = UNITS.find(u=>u.key===activeUnit).label;
+
+    if(confirm(
+      'Clear Task ' + (idx+1) + ' in ' + label +
+      '? This removes its title, steps and comments everywhere it is shared.'
+    )){
+      const old = data[activeUnit][idx];
+
+      logAction(
+        'DELETED task',
+        taskLabel(idx) + ' - previous title: ' +
+        (old.title||'') + ' | steps: ' +
+        JSON.stringify(old.steps||[]).slice(0,400)
+      );
+
+      data[activeUnit][idx] = normalizeTask(null);
+      data[activeUnit][idx].updated = new Date().toISOString();
+
+      saveLocalData();
+      pushRemoteData({unit:activeUnit, idx});
+      renderTasks();
+    }
+  };
+
+  actions.appendChild(saveBtn);
+  actions.appendChild(downloadBtn);
+  actions.appendChild(deleteBtn);
+  card.appendChild(actions);
+
+  return card;
+}
+
+// ---------- File handling ----------
+
+function readFileAsDataUrl(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function attachPdfs(idx, fileList){
+  const files = Array.from(fileList || []);
+  if(files.length === 0) return;
+
+  for(const file of files){
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+    if(!isPdf){
+      alert('"' + file.name + '" is not a PDF file and was skipped.');
+      continue;
+    }
+
+    if(file.size > 8 * 1024 * 1024){
+      alert('"' + file.name + '" is larger than 8 MB. Please attach a smaller PDF, since large files slow down syncing for everyone.');
+      continue;
+    }
+
+    try{
+      const dataUrl = await readFileAsDataUrl(file);
+
+      logAction('Attached PDF', taskLabel(idx) + ': ' + file.name);
+
+      data[activeUnit][idx].attachments.push({
+        name:file.name,
+        dataUrl:dataUrl,
+        added:new Date().toISOString()
+      });
+
+    }catch(e){
+      alert('Could not read "' + file.name + '". Please try again.');
+    }
+  }
+
+  data[activeUnit][idx].updated = new Date().toISOString();
+
+  saveLocalData();
+  pushRemoteData({unit:activeUnit, idx});
+  renderTasks();
+}
+
+function openAttachment(att){
+  const a = document.createElement('a');
+  a.href = att.dataUrl;
+  a.download = att.name || 'attachment.pdf';
+  a.target = '_blank';
+
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+// ---------- Step notes ----------
+
+function buildStepNotesPanel(idx, sIdx, step, stepKey){
+  const panel = document.createElement('div');
+  panel.className = 'step-notes-panel';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'rt-toolbar';
+
+  const editor = document.createElement('div');
+  editor.className = 'rt-editor';
+  editor.contentEditable = 'true';
+  editor.setAttribute(
+    'data-placeholder',
+    'Write how to do this step - formatting and photos below...'
+  );
+  editor.innerHTML = step.notesHtml || '';
+
+  editor.oninput = () => {
+    data[activeUnit][idx].steps[sIdx].notesHtml = editor.innerHTML;
+  };
+
+  function addToolBtn(label, title, onRun){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rt-btn';
+    b.textContent = label;
+    b.title = title;
+
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      editor.focus();
+      onRun();
+      editor.focus();
+    };
+
+    toolbar.appendChild(b);
+    return b;
+  }
+
+  addToolBtn('B', 'Bold', () => document.execCommand('bold'));
+  addToolBtn('•', 'Bullet points', () => document.execCommand('insertUnorderedList'));
+
+  function addColorBtn(hex, title){
+    const b = addToolBtn('', title, () => {
+      document.execCommand('foreColor', false, hex);
+    });
+    b.classList.add('rt-color-dot');
+    b.style.background = hex;
+  }
+
+  addColorBtn('#2563EB', 'Blue text');
+  addColorBtn('#111827', 'Black text');
+  addColorBtn('#DC2626', 'Red text');
+
+  panel.appendChild(toolbar);
+  panel.appendChild(editor);
+
+  const photosWrap = document.createElement('div');
+  photosWrap.className = 'step-photos';
+
+  step.photos.forEach((photo, pIdx) => {
+    const thumb = document.createElement('div');
+    thumb.className = 'step-photo';
+
+    const img = document.createElement('img');
+    img.src = photo.dataUrl;
+    img.title = photo.name || 'Open photo';
+    img.onclick = () => window.open(photo.dataUrl, '_blank');
+
+    const removeBtn = document.createElement('button');
+    removeBtn.innerHTML = '&times;';
+    removeBtn.title = 'Remove photo';
+
+    removeBtn.onclick = () => {
+      if(confirm('Remove this photo from the step?')){
+        data[activeUnit][idx].steps[sIdx].photos.splice(pIdx,1);
+        data[activeUnit][idx].updated = new Date().toISOString();
+
+        saveLocalData();
+        pushRemoteData({unit:activeUnit, idx});
+        renderTasks();
+      }
+    };
+
+    thumb.appendChild(img);
+    thumb.appendChild(removeBtn);
+    photosWrap.appendChild(thumb);
+  });
+
+  const photoInput = document.createElement('input');
+  photoInput.type = 'file';
+  photoInput.accept = 'image/*';
+  photoInput.multiple = true;
+  photoInput.style.display = 'none';
+  photoInput.onchange = (e) => attachStepPhotos(idx, sIdx, e.target.files);
+
+  const addPhotoBtn = document.createElement('button');
+  addPhotoBtn.className = 'step-photo-add';
+  addPhotoBtn.type = 'button';
+  addPhotoBtn.textContent = '+ Photo';
+  addPhotoBtn.onclick = () => photoInput.click();
+
+  photosWrap.appendChild(addPhotoBtn);
+  photosWrap.appendChild(photoInput);
+  panel.appendChild(photosWrap);
+
+  return panel;
+}
+
+function buildTaskNotepadSection(idx, field, label, shortName, placeholder){
+  const key = activeUnit + ':' + idx + ':' + field;
+  const notepad = data[activeUnit][idx][field];
+
+  const hasContent = !!(notepad.html && notepad.html.trim()) ||
+    notepad.photos.length > 0;
+
+  const isOpen = openStepNotes.has(key);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'np-section np-' + field;
+
+  const header = document.createElement('div');
+  header.className = 'np-header';
+
+  const title = document.createElement('div');
+  title.className = 'np-title';
+  title.textContent = label;
+
+  if(hasContent){
+    const dot = document.createElement('span');
+    dot.className = 'np-filled';
+    dot.title = 'Has content';
+    title.appendChild(dot);
+  }
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'step-notes-toggle';
+  toggle.textContent = isOpen
+    ? 'Hide'
+    : (hasContent ? 'View / edit' : '+ Add');
+
+  toggle.onclick = () => {
+    if(openStepNotes.has(key)){
+      openStepNotes.delete(key);
+    }else{
+      openStepNotes.add(key);
+    }
+    renderTasks();
+  };
+
+  header.appendChild(title);
+  header.appendChild(toggle);
+  wrap.appendChild(header);
+
+  if(!isOpen) return wrap;
+
+  const panel = document.createElement('div');
+  panel.className = 'step-notes-panel';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'rt-toolbar';
+
+  const editor = document.createElement('div');
+  editor.className = 'rt-editor';
+  editor.contentEditable = 'true';
+  editor.setAttribute('data-placeholder', placeholder);
+  editor.innerHTML = notepad.html || '';
+
+  editor.oninput = () => {
+    data[activeUnit][idx][field].html = editor.innerHTML;
+  };
+
+  function addToolBtn(text, tip, run){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rt-btn';
+    b.textContent = text;
+    b.title = tip;
+
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      editor.focus();
+      run();
+      editor.focus();
+    };
+
+    toolbar.appendChild(b);
+    return b;
+  }
+
+  addToolBtn('B', 'Bold', () => document.execCommand('bold'));
+  addToolBtn('\u2022', 'Bullet points', () => {
+    document.execCommand('insertUnorderedList');
+  });
+
+  [
+    ['#2563EB','Blue text'],
+    ['#111827','Black text'],
+    ['#DC2626','Red text']
+  ].forEach(c => {
+    const b = addToolBtn('', c[1], () => {
+      document.execCommand('foreColor', false, c[0]);
+    });
+    b.classList.add('rt-color-dot');
+    b.style.background = c[0];
+  });
+
+  panel.appendChild(toolbar);
+  panel.appendChild(editor);
+
+  const photosWrap = document.createElement('div');
+  photosWrap.className = 'step-photos';
+
+  notepad.photos.forEach((photo, pIdx) => {
+    const thumb = document.createElement('div');
+    thumb.className = 'step-photo';
+
+    const img = document.createElement('img');
+    img.src = photo.dataUrl;
+    img.title = photo.name || 'Open photo';
+    img.onclick = () => window.open(photo.dataUrl, '_blank');
+
+    const rm = document.createElement('button');
+    rm.innerHTML = '&times;';
+    rm.title = 'Remove photo';
+
+    rm.onclick = () => {
+      if(confirm('Remove this photo?')){
+        data[activeUnit][idx][field].photos.splice(pIdx,1);
+        data[activeUnit][idx].updated = new Date().toISOString();
+
+        saveLocalData();
+        pushRemoteData({unit:activeUnit, idx});
+        renderTasks();
+      }
+    };
+
+    thumb.appendChild(img);
+    thumb.appendChild(rm);
+    photosWrap.appendChild(thumb);
+  });
+
+  const photoInput = document.createElement('input');
+  photoInput.type = 'file';
+  photoInput.accept = 'image/*';
+  photoInput.multiple = true;
+  photoInput.style.display = 'none';
+  photoInput.onchange = (e) => attachNotepadPhotos(idx, field, e.target.files);
+
+  const addPhoto = document.createElement('button');
+  addPhoto.type = 'button';
+  addPhoto.className = 'step-photo-add';
+  addPhoto.textContent = '+ Photo';
+  addPhoto.onclick = () => photoInput.click();
+
+  photosWrap.appendChild(addPhoto);
+  photosWrap.appendChild(photoInput);
+  panel.appendChild(photosWrap);
+
+  wrap.appendChild(panel);
+  return wrap;
+}
+
+async function attachNotepadPhotos(idx, field, fileList){
+  const files = Array.from(fileList || []);
+  if(files.length === 0) return;
+
+  for(const file of files){
+    if(!file.type.startsWith('image/')){
+      alert('"' + file.name + '" is not an image and was skipped.');
+      continue;
+    }
+
+    if(file.size > 5 * 1024 * 1024){
+      alert('"' + file.name + '" is larger than 5 MB. Please use a smaller photo, since photos are stored in the shared database.');
+      continue;
+    }
+
+    try{
+      const dataUrl = await readFileAsDataUrl(file);
+
+      data[activeUnit][idx][field].photos.push({
+        name:file.name,
+        dataUrl,
+        added:new Date().toISOString()
+      });
+
+    }catch(e){
+      alert('Could not read "' + file.name + '". Please try again.');
+    }
+  }
+
+  data[activeUnit][idx].updated = new Date().toISOString();
+
+  saveLocalData();
+  pushRemoteData({unit:activeUnit, idx});
+  renderTasks();
+}
+
+async function attachStepPhotos(idx, sIdx, fileList){
+  const files = Array.from(fileList || []);
+  if(files.length === 0) return;
+
+  for(const file of files){
+    const isImage = file.type.startsWith('image/');
+
+    if(!isImage){
+      alert('"' + file.name + '" is not an image and was skipped.');
+      continue;
+    }
+
+    if(file.size > 5 * 1024 * 1024){
+      alert('"' + file.name + '" is larger than 5 MB. Please use a smaller photo, since photos are stored in the shared database.');
+      continue;
+    }
+
+    try{
+      const dataUrl = await readFileAsDataUrl(file);
+
+      data[activeUnit][idx].steps[sIdx].photos.push({
+        name:file.name,
+        dataUrl,
+        added:new Date().toISOString()
+      });
+
+    }catch(e){
+      alert('Could not read "' + file.name + '". Please try again.');
+    }
+  }
+
+  data[activeUnit][idx].updated = new Date().toISOString();
+
+  saveLocalData();
+  pushRemoteData({unit:activeUnit, idx});
+  renderTasks();
+}
+
+// ---------- PDF download ----------
+
+function downloadTask(unitKey, idx){
+  const task = normalizeTask(data[unitKey][idx]);
+  const label = UNITS.find(u=>u.key===unitKey).label;
+  const title = task.title || ('Task ' + (idx+1));
+
+  if(!window.jspdf){
+    alert('PDF export needs an internet connection the first time it runs (to load the PDF library). Please check your connection and try again.');
+    return;
+  }
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'pt', format:'a4' });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 48;
+  const maxWidth = pageWidth - margin*2;
+
+  let y = 56;
+
+  function ensureSpace(lines){
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    if(y + lines*16 > pageHeight - 48){
+      doc.addPage();
+      y = 56;
+    }
+  }
+
+  function addWrapped(text, size, styleBold){
+    doc.setFontSize(size);
+    doc.setFont(undefined, styleBold ? 'bold' : 'normal');
+
+    const lines = doc.splitTextToSize(text, maxWidth);
+    ensureSpace(lines.length);
+
+    doc.text(lines, margin, y);
+    y += lines.length * (size * 1.35);
+  }
+
+  addWrapped(label + ' - Task ' + (idx+1), 11, false);
+  addWrapped(title, 18, true);
+  y += 6;
+
+  [
+    ['What is this task?', task.intro],
+    ['Responsibilities', task.responsibilities],
+    ['Tools', task.tools]
+  ].forEach(pair => {
+    const txt = stripHtmlToText(pair[1].html);
+
+    if(txt || pair[1].photos.length){
+      addWrapped(pair[0], 12, true);
+
+      if(txt){
+        txt.split('\n').filter(l => l.trim()).forEach(line => {
+          addWrapped(line, 11, false);
+        });
+      }
+
+      if(pair[1].photos.length){
+        addWrapped(
+          '(' + pair[1].photos.length + ' photo' +
+          (pair[1].photos.length===1?'':'s') +
+          ' attached - open the task in the app to view)',
+          9,
+          false
+        );
+      }
+
+      y += 6;
+    }
+  });
+
+  addWrapped('Procedure Steps', 12, true);
+
+  if(task.steps.length === 0){
+    addWrapped('(none added)', 11, false);
+  }else{
+    task.steps.forEach((s,i) => {
+      addWrapped((i+1) + '. ' + (s.text || '(empty)'), 11, false);
+
+      const notesText = stripHtmlToText(s.notesHtml);
+
+      if(notesText){
+        notesText.split('\n').filter(l=>l.trim()).forEach(line => {
+          addWrapped('   ' + line, 10, false);
+        });
+      }
+
+      if(s.photos && s.photos.length){
+        addWrapped(
+          '   (' + s.photos.length + ' photo' +
+          (s.photos.length===1?'':'s') +
+          ' attached - open the task in the app to view)',
+          9,
+          false
+        );
+      }
+    });
+  }
+
+  y += 6;
+  addWrapped('Comments', 12, true);
+
+  if(task.comments.length === 0){
+    addWrapped('(none added)', 11, false);
+  }else{
+    task.comments.forEach(c => {
+      addWrapped(
+        '[' + (c.date ? new Date(c.date).toLocaleString() : '') +
+        '] ' + c.text,
+        11,
+        false
+      );
+    });
+  }
+
+  y += 6;
+  addWrapped('Attached PDFs', 12, true);
+
+  if(task.attachments.length === 0){
+    addWrapped('(none attached - open the task in the app to view attachments)', 11, false);
+  }else{
+    task.attachments.forEach(a => {
+      addWrapped('- ' + a.name, 11, false);
+    });
+  }
+
+  y += 10;
+
+  doc.setFontSize(9);
+  doc.setFont(undefined, 'normal');
+  doc.setTextColor(120,120,120);
+
+  addWrapped(
+    'Last saved: ' +
+    (task.updated ? new Date(task.updated).toLocaleString() : 'not saved yet'),
+    9,
+    false
+  );
+
+  const safeUnit = unitKey.replace(/[^a-z0-9]/gi,'');
+  const safeTitle = title.replace(/[^a-z0-9]+/gi,'_').slice(0,40) || 'task';
+
+  doc.save(
+    safeUnit + '_Task' +
+    String(idx+1).padStart(2,'0') + '_' +
+    safeTitle + '.pdf'
+  );
+}
+
+// ---------- Ask about tasks: AI and keyword search ----------
 
 const AI_MODEL_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 
@@ -765,418 +1706,160 @@ let aiState = 'unchecked';
 let aiEngine = null;
 let aiLoadPromise = null;
 
-// ---------- Assistant status ----------
-
-function setAiStatus(kind, message){
+function setAiStatus(kind, text){
   const el = document.getElementById('askAiStatus');
   if(!el) return;
 
   el.className = 'ask-ai-status' + (kind ? ' ' + kind : '');
-  el.textContent = message;
+  el.textContent = text;
 }
 
-// ---------- Safe text helpers ----------
-
-function assistantPlainText(html){
-  return stripHtmlToText(html || '');
-}
-
-function assistantHasText(value){
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-// ---------- Verified application knowledge ----------
-
-const IVS_APP_KNOWLEDGE = [
-  {
-    keywords: ['login', 'log in', 'sign in', 'password', 'account'],
-    answer:
-      'To access IVS Office Manager, enter your user ID and password on the login screen. ' +
-      'Your account details are checked by the application. Use the account settings page ' +
-      'to change your own login details.'
-  },
-  {
-    keywords: ['logout', 'log out', 'sign out'],
-    answer:
-      'Use the Logout option to leave IVS Office Manager. The application records a sign-out activity.'
-  },
-  {
-    keywords: ['unit', 'units', 'visa', 'documentation', 'verification'],
-    answer:
-      'IVS Office Manager has three work units: Visa Unit, Documentation Unit, and Verification Unit. ' +
-      'Use the unit navigation buttons to switch between them.'
-  },
-  {
-    keywords: ['add task', 'new task', 'task slot', 'create task'],
-    answer:
-      'Use the Add Task option to create another task slot in the currently selected unit. ' +
-      'You can enter a task title, introduction, responsibilities, tools, and procedure steps.'
-  },
-  {
-    keywords: ['introduction', 'intro', 'task description'],
-    answer:
-      'The Introduction section describes what the task is and why it is done. ' +
-      'Open the Introduction section and enter the information.'
-  },
-  {
-    keywords: ['responsibility', 'responsibilities'],
-    answer:
-      'The Responsibilities section records who is responsible for each part of a task.'
-  },
-  {
-    keywords: ['tools', 'systems', 'forms', 'documents'],
-    answer:
-      'The Tools section records the tools, systems, forms, or documents needed to complete a task.'
-  },
-  {
-    keywords: ['procedure', 'steps', 'step'],
-    answer:
-      'Use the Procedure Steps section to add the task procedure. Select Add Step to create a step. ' +
-      'You can also add notes and photos to a step.'
-  },
-  {
-    keywords: ['photo', 'photos', 'image', 'images'],
-    answer:
-      'The application supports photos in task information and procedure-step notes. ' +
-      'Use the photo option in the relevant section.'
-  },
-  {
-    keywords: ['comment', 'comments'],
-    answer:
-      'Use the Comments section inside a task to add a comment. Comments are saved with the task.'
-  },
-  {
-    keywords: ['pdf', 'attachment', 'attachments', 'attach'],
-    answer:
-      'Use the Attach PDF option inside a task to attach PDF documents. ' +
-      'The application also allows you to open or remove attached PDFs.'
-  },
-  {
-    keywords: ['save', 'saving', 'saved'],
-    answer:
-      'Use the Save button on a task to save its latest information. ' +
-      'The application stores a local copy and attempts to synchronise with Google Apps Script ' +
-      'when a URL is configured in config.js.'
-  },
-  {
-    keywords: ['download', 'export', 'pdf export'],
-    answer:
-      'Use the Download button on a task to export its information as a PDF document.'
-  },
-  {
-    keywords: ['delete', 'remove task', 'clear task'],
-    answer:
-      'Use the Delete button on a task to clear that task. The application asks for confirmation first. ' +
-      'Be careful because the task information is removed from the shared data when synchronisation is enabled.'
-  },
-  {
-    keywords: ['refresh', 'synchronise', 'synchronization', 'sync', 'google apps script'],
-    answer:
-      'The application can synchronise task data and account data through the Google Apps Script URL ' +
-      'configured in config.js. It also checks for updates periodically while the main screen is open. ' +
-      'If the URL is not configured or the connection fails, the local saved copy remains available.'
-  },
-  {
-    keywords: ['activity', 'activity log', 'history', 'actions'],
-    answer:
-      'The Activity Log records actions such as signing in, signing out, saving tasks, and managing users. ' +
-      'It is not a complete version history of every edit.'
-  },
-  {
-    keywords: ['staff', 'user management', 'add user', 'remove user'],
-    answer:
-      'The user-management section allows the administrator to add or remove staff accounts. ' +
-      'Administrator-only options are displayed to the administrator account.'
-  },
-  {
-    keywords: ['gemini', 'ai key', 'api key'],
-    answer:
-      'The application has a Gemini settings section for entering an API key. ' +
-      'The current version stores that key in this browser’s local storage. ' +
-      'This is not suitable for securely protecting a key in a shared production system.'
-  },
-  {
-    keywords: ['chatbot', 'smart assistant', 'ask assistant', 'ask about tasks'],
-    answer:
-      'IVS Smart Assistant can explain verified application functions, search saved task information, ' +
-      'and check task records for missing information.'
+async function checkAiSupport(){
+  if(getGeminiKey()){
+    setAiStatus(
+      'ready',
+      'Using Gemini for answers (needs internet). Falls back automatically if unavailable.'
+    );
+    return;
   }
-];
 
-// ---------- Find verified app feature information ----------
+  if(!('gpu' in navigator)){
+    aiState = 'unsupported';
+    setAiStatus(
+      'unsupported',
+      'On-device AI needs a newer browser/computer - using built-in search on this device instead.'
+    );
+    return;
+  }
 
-function getAppKnowledgeAnswer(query){
-  const q = String(query || '').toLowerCase();
+  setAiStatus(
+    '',
+    'On-device AI is available on this computer. It loads (one-time download) the first time you ask a question.'
+  );
+}
 
-  let bestMatch = null;
-  let bestScore = 0;
+async function ensureAiEngine(botBubble){
+  if(aiState === 'ready') return aiEngine;
+  if(aiState === 'unsupported') return null;
 
-  IVS_APP_KNOWLEDGE.forEach(item => {
-    let score = 0;
+  if(!('gpu' in navigator)){
+    aiState = 'unsupported';
+    setAiStatus(
+      'unsupported',
+      'On-device AI isn\'t supported on this computer/browser - using built-in search instead.'
+    );
+    return null;
+  }
 
-    item.keywords.forEach(keyword => {
-      if(q.includes(keyword.toLowerCase())){
-        score += keyword.includes(' ') ? 3 : 1;
+  if(botBubble){
+    botBubble.textContent = 'Loading the on-device AI model (first time only, this can take a few minutes)...';
+  }
+
+  setAiStatus('loading', 'Loading on-device AI...');
+
+  if(!aiLoadPromise){
+    aiState = 'loading';
+
+    aiLoadPromise = (async () => {
+      const mod = await window.__webllmPromise;
+
+      if(!mod){
+        throw new Error('web-llm library failed to load (no internet?)');
       }
-    });
 
-    if(score > bestScore){
-      bestScore = score;
-      bestMatch = item;
+      return await mod.CreateMLCEngine(AI_MODEL_ID, {
+        initProgressCallback: (report) => {
+          const pct = report && typeof report.progress === 'number'
+            ? Math.round(report.progress*100)
+            : null;
+
+          const msg = 'Loading the on-device AI model...' +
+            (pct!==null ? ' ' + pct + '%' : '');
+
+          if(botBubble) botBubble.textContent = msg;
+          setAiStatus('loading', msg);
+        }
+      });
+    })();
+  }
+
+  try{
+    aiEngine = await aiLoadPromise;
+    aiState = 'ready';
+
+    setAiStatus(
+      'ready',
+      'On-device AI is ready and answering from your saved tasks.'
+    );
+
+    return aiEngine;
+
+  }catch(e){
+    aiState = 'unsupported';
+
+    setAiStatus(
+      'unsupported',
+      'Couldn\'t load the on-device AI on this computer - using built-in search instead.'
+    );
+
+    return null;
+  }
+}
+
+function formatTaskForAI(r){
+  let s = r.unitLabel + ' - Task ' + (r.idx+1) + ': ' + r.task.title + '\n';
+
+  [
+    ['What the task is', r.task.intro],
+    ['Responsibilities', r.task.responsibilities],
+    ['Tools', r.task.tools]
+  ].forEach(pair => {
+    const txt = stripHtmlToText(pair[1].html);
+
+    if(txt){
+      s += pair[0] + ': ' + txt.replace(/\n/g, ' ') + '\n';
     }
   });
 
-  return bestMatch ? bestMatch.answer : null;
-}
+  if(r.task.steps.length){
+    s += 'Steps:\n' + r.task.steps.map((st,i) => {
+      const notes = stripHtmlToText(st.notesHtml);
 
-// ---------- Task completeness review ----------
-
-function assistantTaskIsUsed(task){
-  const t = normalizeTask(task);
-
-  return assistantHasText(t.title) ||
-    assistantHasText(assistantPlainText(t.intro.html)) ||
-    assistantHasText(assistantPlainText(t.responsibilities.html)) ||
-    assistantHasText(assistantPlainText(t.tools.html)) ||
-    t.steps.some(s =>
-      assistantHasText(s.text) ||
-      assistantHasText(assistantPlainText(s.notesHtml)) ||
-      (s.photos && s.photos.length > 0)
-    ) ||
-    t.comments.length > 0 ||
-    t.attachments.length > 0;
-}
-
-function reviewOneTask(unit, task, index){
-  const t = normalizeTask(task);
-  const missing = [];
-
-  if(!assistantHasText(t.title)){
-    missing.push('Task title');
+      return (i+1) + '. ' + (st.text || '(empty)') +
+        (notes ? ' - ' + notes.replace(/\n/g,' ') : '');
+    }).join('\n') + '\n';
   }
 
-  if(!assistantHasText(assistantPlainText(t.intro.html))){
-    missing.push('Introduction');
+  if(r.task.comments.length){
+    s += 'Comments:\n' +
+      r.task.comments.map(c => '- ' + c.text).join('\n') + '\n';
   }
 
-  if(!assistantHasText(assistantPlainText(t.responsibilities.html))){
-    missing.push('Responsibilities');
-  }
-
-  if(!assistantHasText(assistantPlainText(t.tools.html))){
-    missing.push('Tools');
-  }
-
-  if(t.steps.length === 0){
-    missing.push('Procedure steps');
-  }else{
-    const emptySteps = [];
-
-    t.steps.forEach((step, stepIndex) => {
-      const hasStepText = assistantHasText(step.text);
-      const hasNotes = assistantHasText(
-        assistantPlainText(step.notesHtml)
-      );
-
-      if(!hasStepText && !hasNotes){
-        emptySteps.push(stepIndex + 1);
-      }
-    });
-
-    if(emptySteps.length){
-      missing.push(
-        'Empty procedure step(s): ' + emptySteps.join(', ')
-      );
-    }
-  }
-
-  return {
-    unit: unit.label,
-    unitKey: unit.key,
-    taskNumber: index + 1,
-    title: t.title || '(Untitled task)',
-    missing,
-    complete: missing.length === 0
-  };
+  return s;
 }
-
-function reviewAllTasks(){
-  const report = [];
-
-  UNITS.forEach(unit => {
-    const tasks = data && Array.isArray(data[unit.key])
-      ? data[unit.key]
-      : [];
-
-    tasks.forEach((task, index) => {
-      if(!assistantTaskIsUsed(task)) return;
-
-      report.push(
-        reviewOneTask(unit, task, index)
-      );
-    });
-  });
-
-  return report;
-}
-
-function buildTaskAuditAnswer(){
-  const report = reviewAllTasks();
-
-  if(report.length === 0){
-    return 'There are no tasks with saved content to review yet.';
-  }
-
-  const incomplete = report.filter(item => !item.complete);
-  const complete = report.filter(item => item.complete);
-
-  let answer = 'TASK COMPLETENESS REVIEW\n\n';
-
-  answer += 'Tasks reviewed: ' + report.length + '\n';
-  answer += 'Complete tasks: ' + complete.length + '\n';
-  answer += 'Tasks with missing information: ' + incomplete.length + '\n\n';
-
-  if(incomplete.length === 0){
-    answer += 'No missing required sections were found in the saved tasks.';
-    return answer;
-  }
-
-  answer += 'TASKS THAT NEED ATTENTION:\n\n';
-
-  incomplete.forEach(item => {
-    answer += item.unit +
-      ' - Task ' + item.taskNumber +
-      ': ' + item.title + '\n';
-
-    answer += 'Missing: ' + item.missing.join(', ') + '\n\n';
-  });
-
-  answer +=
-    'This is an automatic completeness check based on empty fields. ' +
-    'It does not confirm whether the procedure itself is correct or approved.';
-
-  return answer;
-}
-
-// ---------- Detect task-review questions ----------
-
-function isTaskAuditQuery(query){
-  const q = String(query || '').toLowerCase();
-
-  return (
-    /\b(review|check|audit|analyse|analyze|incomplete|missing|empty)\b/.test(q) &&
-    /\b(task|tasks|information|details|content|all|unit|units)\b/.test(q)
-  ) ||
-  /\b(check all tasks|review all tasks|find missing information|which tasks are incomplete)\b/.test(q);
-}
-
-// ---------- Detect list-all requests ----------
-
-function isListAllQuery(query){
-  const q = String(query || '').toLowerCase();
-
-  return /\ball tasks?\b|\bevery task\b|\ball units?\b|\ball three units?\b|\blist (all|everything|tasks)\b|\bshow (me )?(all|everything)\b|\bwhat tasks\b/.test(q);
-}
-
-// ---------- Assistant scope protection ----------
-
-function isAppRelatedQuestion(query){
-  const q = String(query || '').toLowerCase();
-
-  const appWords = [
-    'task', 'tasks', 'visa', 'documentation', 'verification',
-    'unit', 'units', 'office manager', 'ivs', 'boi',
-    'login', 'log in', 'password', 'account', 'staff',
-    'user', 'save', 'saved', 'delete', 'remove', 'download',
-    'pdf', 'attachment', 'comment', 'procedure', 'step',
-    'introduction', 'responsibility', 'responsibilities',
-    'tools', 'photo', 'photos', 'sync', 'synchronise',
-    'synchronization', 'refresh', 'activity log', 'gemini',
-    'chatbot', 'assistant', 'application', 'app',
-    'missing information', 'incomplete', 'review', 'audit'
-  ];
-
-  return appWords.some(word => q.includes(word));
-}
-
-// ---------- Format saved task information ----------
-
-function formatTaskForAI(result){
-  const t = normalizeTask(result.task);
-  let output =
-    result.unitLabel + ' - Task ' + (result.idx + 1) +
-    ': ' + (t.title || '(Untitled task)') + '\n';
-
-  const fields = [
-    ['Introduction', t.intro],
-    ['Responsibilities', t.responsibilities],
-    ['Tools', t.tools]
-  ];
-
-  fields.forEach(pair => {
-    const value = assistantPlainText(pair[1].html);
-
-    if(value){
-      output += pair[0] + ': ' + value + '\n';
-    }
-  });
-
-  if(t.steps.length){
-    output += 'Procedure steps:\n';
-
-    t.steps.forEach((step, index) => {
-      output += (index + 1) + '. ' +
-        (step.text || '(empty step)');
-
-      const notes = assistantPlainText(step.notesHtml);
-
-      if(notes){
-        output += ' - ' + notes;
-      }
-
-      output += '\n';
-    });
-  }
-
-  if(t.comments.length){
-    output += 'Comments:\n';
-
-    t.comments.forEach(comment => {
-      output += '- ' + (comment.text || '') + '\n';
-    });
-  }
-
-  return output;
-}
-
-// ---------- Build context from saved tasks ----------
 
 function buildContextForAI(query){
   const lines = [];
-  const position = handlePositionQuery(query);
+  const posMatch = handlePositionQuery(query);
 
-  if(position && position.task.title){
-    lines.push(formatTaskForAI(position));
+  if(posMatch && posMatch.task.title){
+    lines.push(formatTaskForAI(posMatch));
 
   }else if(isListAllQuery(query)){
-    UNITS.forEach(unit => {
-      lines.push('## ' + unit.label);
+    UNITS.forEach(u => {
+      lines.push('## ' + u.label);
 
-      const entries = (data[unit.key] || [])
-        .map((task, index) => ({
-          task: normalizeTask(task),
-          index
-        }))
-        .filter(item => item.task.title);
+      const entries = (data[u.key] || [])
+        .map((t,i) => ({t:normalizeTask(t), i}))
+        .filter(x => x.t.title);
 
-      if(!entries.length){
-        lines.push('(No titled tasks saved in this unit.)');
+      if(entries.length === 0){
+        lines.push('(no tasks added yet)');
       }else{
-        entries.forEach(item => {
+        entries.forEach(x => {
           lines.push(
-            'Task ' + (item.index + 1) +
-            ': ' + item.task.title +
-            ' (' + item.task.steps.length + ' steps)'
+            (x.i+1) + '. ' + x.t.title +
+            (x.t.steps.length ? ' - ' + x.t.steps.length + ' steps' : '')
           );
         });
       }
@@ -1185,14 +1868,523 @@ function buildContextForAI(query){
   }else{
     const results = searchTasks(query);
 
-    if(!results.length){
-      lines.push('(No matching saved task was found.)');
+    if(results.length === 0){
+      lines.push('(No closely matching task was found for this question.)');
     }else{
-      results.forEach(result => {
-        lines.push(formatTaskForAI(result));
-      });
+      results.forEach(r => lines.push(formatTaskForAI(r)));
     }
   }
 
   return lines.join('\n');
 }
+
+function buildAskSystemPrompt(context){
+  return 'You are an assistant inside an internal office app called IVS Office Manager, used by an ' +
+    'Investor Service Department with three units: Visa, Documentation, and Verification. ' +
+    'Answer the user\'s question using ONLY the office task information given below - never use ' +
+    'outside knowledge, and never make anything up. If the answer isn\'t contained in the ' +
+    'information below, say plainly that it hasn\'t been saved in the app, and suggest checking ' +
+    'with a supervisor or adding it. Keep answers short and practical.\n\n' +
+    'OFFICE TASK INFORMATION:\n' + context;
+}
+
+async function askGemini(query, botBubble){
+  const key = getGeminiKey();
+  if(!key) return false;
+
+  if(botBubble) botBubble.textContent = 'Asking Gemini...';
+
+  try{
+    const context = buildContextForAI(query);
+
+    const res = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
+      {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'x-goog-api-key': key
+        },
+        body:JSON.stringify({
+          system_instruction:{
+            parts:[{text:buildAskSystemPrompt(context)}]
+          },
+          contents:[
+            {
+              role:'user',
+              parts:[{text:query}]
+            }
+          ]
+        })
+      }
+    );
+
+    if(!res.ok){
+      throw new Error('Gemini request failed: ' + res.status);
+    }
+
+    const result = await res.json();
+
+    const answer =
+      result &&
+      result.candidates &&
+      result.candidates[0] &&
+      result.candidates[0].content &&
+      result.candidates[0].content.parts &&
+      result.candidates[0].content.parts[0]
+        ? result.candidates[0].content.parts[0].text.trim()
+        : '';
+
+    if(!answer) throw new Error('empty response');
+
+    botBubble.textContent = answer;
+    return true;
+
+  }catch(e){
+    return false;
+  }
+}
+
+async function askAI(query, botBubble){
+  const gotGeminiAnswer = await askGemini(query, botBubble);
+  if(gotGeminiAnswer) return true;
+
+  const engine = await ensureAiEngine(botBubble);
+  if(!engine) return false;
+
+  try{
+    const context = buildContextForAI(query);
+
+    const messages = [
+      {
+        role:'system',
+        content:buildAskSystemPrompt(context)
+      },
+      {
+        role:'user',
+        content:query
+      }
+    ];
+
+    const reply = await engine.chat.completions.create({
+      messages,
+      temperature:0.2
+    });
+
+    const answer =
+      reply &&
+      reply.choices &&
+      reply.choices[0] &&
+      reply.choices[0].message
+        ? reply.choices[0].message.content.trim()
+        : '';
+
+    botBubble.textContent = answer ||
+      'I wasn\'t able to generate an answer. Please try rephrasing.';
+
+    return true;
+
+  }catch(e){
+    return false;
+  }
+}
+
+function openAsk(){
+  document.getElementById('askModal').classList.add('active');
+  document.getElementById('askInput').focus();
+
+  if(aiState === 'unchecked'){
+    checkAiSupport();
+  }
+}
+
+function closeAsk(){
+  document.getElementById('askModal').classList.remove('active');
+}
+
+function isListAllQuery(query){
+  const q = query.toLowerCase();
+
+  return /\ball tasks?\b|\bevery task\b|\ball units?\b|\ball three units?\b|\blist (all|everything|tasks)\b|\bshow (me )?(all|everything)\b|\bwhat tasks\b/.test(q);
+}
+
+function buildAllTasksBlocks(botBubble){
+  UNITS.forEach(u => {
+    const entries = (data[u.key] || [])
+      .map((t, i) => ({t:normalizeTask(t), i}))
+      .filter(x => x.t.title);
+
+    const block = document.createElement('div');
+    block.className = 'match-block';
+
+    const title = document.createElement('div');
+    title.className = 'match-title';
+    title.textContent = u.label;
+    block.appendChild(title);
+
+    if(entries.length === 0){
+      const note = document.createElement('div');
+      note.className = 'match-comment';
+      note.textContent = 'No tasks added yet in this unit.';
+      block.appendChild(note);
+
+    }else{
+      const ol = document.createElement('ol');
+
+      entries.forEach(x => {
+        const li = document.createElement('li');
+        const stepCount = x.t.steps.length;
+
+        li.textContent = x.t.title +
+          (stepCount > 0
+            ? ' (' + stepCount + ' step' + (stepCount===1?'':'s') + ')'
+            : '');
+
+        ol.appendChild(li);
+      });
+
+      block.appendChild(ol);
+    }
+
+    botBubble.appendChild(block);
+  });
+}
+
+const ASK_STOPWORDS = new Set([
+  'a','an','the','is','are','was','were','what','whats',"what's",
+  'which','who','whom','how','why','when','where','of','for',
+  'to','in','on','at','by','with','about','me','my','you','your',
+  'please','can','could','would','will','do','does','did','tell',
+  'show','give','i','want','know','need','this','that','these',
+  'those','it','its','and','or','be','there','any','all','list'
+]);
+
+function askStem(w){
+  w = w.toLowerCase();
+
+  if(w.length > 4){
+    if(w.endsWith('ing')) return w.slice(0,-3);
+    if(w.endsWith('ies')) return w.slice(0,-3) + 'y';
+    if(w.endsWith('ed')) return w.slice(0,-2);
+    if(w.endsWith('es')) return w.slice(0,-2);
+    if(w.endsWith('s')) return w.slice(0,-1);
+  }
+
+  return w;
+}
+
+function askTokenize(text){
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g,' ')
+    .split(/\s+/)
+    .filter(w => w.length > 1 && !ASK_STOPWORDS.has(w))
+    .map(askStem);
+}
+
+function askLevenshtein(a,b){
+  const m = a.length;
+  const n = b.length;
+
+  const dp = Array.from(
+    {length:m+1},
+    () => new Array(n+1).fill(0)
+  );
+
+  for(let i=0;i<=m;i++) dp[i][0]=i;
+  for(let j=0;j<=n;j++) dp[0][j]=j;
+
+  for(let i=1;i<=m;i++){
+    for(let j=1;j<=n;j++){
+      dp[i][j] = a[i-1]===b[j-1]
+        ? dp[i-1][j-1]
+        : 1 + Math.min(
+            dp[i-1][j],
+            dp[i][j-1],
+            dp[i-1][j-1]
+          );
+    }
+  }
+
+  return dp[m][n];
+}
+
+function askWordScore(qWord, tWord){
+  if(qWord === tWord) return 1;
+  if(tWord.startsWith(qWord) || qWord.startsWith(tWord)) return 0.7;
+
+  if(
+    Math.min(qWord.length,tWord.length) >= 4 &&
+    askLevenshtein(qWord,tWord) <= 1
+  ){
+    return 0.5;
+  }
+
+  return 0;
+}
+
+function searchTasks(query){
+  const qTokens = askTokenize(query);
+  if(qTokens.length === 0) return [];
+
+  const rawQuery = query.toLowerCase().trim();
+  const results = [];
+
+  UNITS.forEach(u => {
+    (data[u.key] || []).forEach((taskRaw, idx) => {
+      const t = normalizeTask(taskRaw);
+      if(!t.title) return;
+
+      const titleTokens = askTokenize(t.title);
+
+      const stepTokens = askTokenize(
+        t.steps.map(s =>
+          s.text + ' ' + stripHtmlToText(s.notesHtml)
+        ).join(' ') + ' ' +
+        stripHtmlToText(t.intro.html) + ' ' +
+        stripHtmlToText(t.responsibilities.html) + ' ' +
+        stripHtmlToText(t.tools.html)
+      );
+
+      const commentTokens = askTokenize(
+        t.comments.map(c => c.text).join(' ')
+      );
+
+      let score = 0;
+
+      qTokens.forEach(qw => {
+        let bestTitle = 0;
+        let bestStep = 0;
+        let bestComment = 0;
+
+        titleTokens.forEach(tw => {
+          bestTitle = Math.max(bestTitle, askWordScore(qw, tw));
+        });
+
+        stepTokens.forEach(tw => {
+          bestStep = Math.max(bestStep, askWordScore(qw, tw));
+        });
+
+        commentTokens.forEach(tw => {
+          bestComment = Math.max(bestComment, askWordScore(qw, tw));
+        });
+
+        score += bestTitle*3 + bestStep*2 + bestComment*1;
+      });
+
+      if(rawQuery.length > 2 && t.title.toLowerCase().includes(rawQuery)){
+        score += 5;
+      }
+
+      if(score > 0){
+        results.push({
+          unitLabel:u.label,
+          idx,
+          task:t,
+          score
+        });
+      }
+    });
+  });
+
+  results.sort((a,b) => b.score - a.score);
+
+  if(
+    results.length > 1 &&
+    results[0].score >= results[1].score * 1.8
+  ){
+    return results.slice(0,1);
+  }
+
+  return results.slice(0,5);
+}
+
+const ASK_ORDINALS = {
+  first:1,
+  second:2,
+  third:3,
+  fourth:4,
+  fifth:5,
+  sixth:6,
+  seventh:7,
+  eighth:8,
+  ninth:9,
+  tenth:10,
+  eleventh:11,
+  twelfth:12,
+  thirteenth:13,
+  fourteenth:14,
+  fifteenth:15
+};
+
+function extractOrdinalNumber(q){
+  const m = q.match(/\b(\d{1,3})(st|nd|rd|th)?\b/);
+
+  if(m) return parseInt(m[1], 10);
+
+  for(const word in ASK_ORDINALS){
+    if(q.includes(word)) return ASK_ORDINALS[word];
+  }
+
+  return null;
+}
+
+function extractUnitFromQuery(q){
+  for(const u of UNITS){
+    if(q.includes(u.key)) return u.key;
+  }
+
+  return null;
+}
+
+function handlePositionQuery(query){
+  const q = query.toLowerCase();
+
+  const mentionsTask = /\btask\b/.test(q);
+  const mentionsOrdinalWord = Object.keys(ASK_ORDINALS).some(
+    w => q.includes(w)
+  );
+  const mentionsOrdinalSuffix = /\d(st|nd|rd|th)\b/.test(q);
+
+  if(!mentionsTask && !mentionsOrdinalWord && !mentionsOrdinalSuffix){
+    return null;
+  }
+
+  const num = extractOrdinalNumber(q);
+  if(!num || num < 1) return null;
+
+  const unitKey = extractUnitFromQuery(q) || activeUnit;
+  const idx = num - 1;
+  const arr = data[unitKey];
+
+  if(!arr || !arr[idx]) return null;
+
+  const t = normalizeTask(arr[idx]);
+  const label = UNITS.find(u => u.key === unitKey).label;
+
+  return {
+    unitLabel:label,
+    idx,
+    task:t
+  };
+}
+
+function renderMatchBlock(botBubble, r){
+  const block = document.createElement('div');
+  block.className = 'match-block';
+
+  const title = document.createElement('div');
+  title.className = 'match-title';
+
+  title.innerHTML = r.task.title +
+    ' <span class="match-unit">(' +
+    r.unitLabel + ', Task ' + (r.idx+1) +
+    ')</span>';
+
+  block.appendChild(title);
+
+  if(r.task.steps.length > 0){
+    const ol = document.createElement('ol');
+
+    r.task.steps.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = s.text || '(empty step)';
+      ol.appendChild(li);
+    });
+
+    block.appendChild(ol);
+  }
+
+  if(r.task.comments.length > 0){
+    const lastComment = r.task.comments[r.task.comments.length - 1];
+
+    const c = document.createElement('div');
+    c.className = 'match-comment';
+    c.textContent = 'Latest comment: ' + lastComment.text;
+
+    block.appendChild(c);
+  }
+
+  botBubble.appendChild(block);
+}
+
+function renderDeterministicAnswer(botBubble, query){
+  const posMatch = handlePositionQuery(query);
+
+  if(posMatch){
+    if(posMatch.task.title){
+      renderMatchBlock(botBubble, posMatch);
+    }else{
+      botBubble.textContent =
+        'Task ' + (posMatch.idx+1) + ' in ' +
+        posMatch.unitLabel +
+        ' hasn\'t been added yet - it\'s still empty.';
+    }
+    return;
+  }
+
+  if(isListAllQuery(query)){
+    buildAllTasksBlocks(botBubble);
+    return;
+  }
+
+  const results = searchTasks(query);
+
+  if(results.length === 0){
+    botBubble.textContent =
+      'I couldn\'t find anything about "' + query +
+      '" in the saved tasks. Try different keywords, or check that the task has been typed in and saved.';
+  }else{
+    results.forEach(r => renderMatchBlock(botBubble, r));
+  }
+}
+
+async function sendAskQuestion(){
+  const input = document.getElementById('askInput');
+  const query = input.value.trim();
+
+  if(!query) return;
+
+  input.value = '';
+
+  const emptyNote = document.getElementById('askEmptyNote');
+  if(emptyNote) emptyNote.remove();
+
+  const log = document.getElementById('askLog');
+
+  const userRow = document.createElement('div');
+  userRow.className = 'chat-row user';
+
+  const userBubble = document.createElement('div');
+  userBubble.className = 'chat-bubble';
+  userBubble.textContent = query;
+
+  userRow.appendChild(userBubble);
+  log.appendChild(userRow);
+
+  const botRow = document.createElement('div');
+  botRow.className = 'chat-row bot';
+
+  const botBubble = document.createElement('div');
+  botBubble.className = 'chat-bubble';
+
+  botRow.appendChild(botBubble);
+  log.appendChild(botRow);
+
+  log.scrollTop = log.scrollHeight;
+
+  const aiAnswered = await askAI(query, botBubble);
+
+  if(!aiAnswered){
+    renderDeterministicAnswer(botBubble, query);
+  }
+
+  log.scrollTop = log.scrollHeight;
+}
+
+// ---------- Init ----------
+
+initStorage();
+
+  // ---------- Init ----------
+  initStorage();
