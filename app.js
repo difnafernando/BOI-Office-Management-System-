@@ -1698,693 +1698,347 @@ function downloadTask(unitKey, idx){
   );
 }
 
-// ---------- Ask about tasks: AI and keyword search ----------
+// ---------- IVS Smart Assistant: app help, task search and task review ----------
 
 const AI_MODEL_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
-
 let aiState = 'unchecked';
 let aiEngine = null;
 let aiLoadPromise = null;
 
-function setAiStatus(kind, text){
+function setAiStatus(kind, message){
   const el = document.getElementById('askAiStatus');
   if(!el) return;
-
   el.className = 'ask-ai-status' + (kind ? ' ' + kind : '');
-  el.textContent = text;
+  el.textContent = message;
+}
+
+function ivsTaskText(value){
+  return stripHtmlToText(value && value.html ? value.html : '');
+}
+
+function ivsGetSavedTasks(){
+  const rows = [];
+  UNITS.forEach(unit => {
+    (data && Array.isArray(data[unit.key]) ? data[unit.key] : []).forEach((raw, index) => {
+      const task = normalizeTask(raw);
+      if(task.title.trim()) rows.push({unitKey:unit.key, unitLabel:unit.label, idx:index, task});
+    });
+  });
+  return rows;
+}
+
+function ivsIsAppHelpQuery(q){
+  return /\b(app|application|system|website|button|menu|sidebar|login|log in|logout|log out|account|user|staff|unit|dashboard|activity log|gemini|shared storage|sync|synchroni[sz]e|how do i|how can i|where can i|what does)\b/i.test(q);
+}
+
+function ivsAppHelpAnswer(query){
+  const q = query.toLowerCase();
+  const answers = [];
+  if(/\b(unit|visa|documentation|verification)\b/.test(q)){
+    answers.push('The app has three work areas: Visa Unit, Documentation Unit, and Verification Unit. Use the unit navigation to open the relevant unit.');
+  }
+  if(/\b(task|tasks|procedure|step|responsibilit|tool|comment|attachment)\b/.test(q)){
+    answers.push('Each unit contains task records. A task can store its title, introduction, responsibilities, tools, procedure steps, comments and attachments. Open the relevant unit and select the task to view or edit its saved information.');
+  }
+  if(/\b(login|log in|logout|log out|password|account|staff|user)\b/.test(q)){
+    answers.push('Use the login screen to enter an existing staff account. User and account management options are available in the app for authorised staff. Never share your password or Gemini API key in the assistant chat.');
+  }
+  if(/\b(activity|log)\b/.test(q)){
+    answers.push('The app includes an activity log for viewing recorded actions. Open the activity-log option in the app navigation or management area if it is available to your account.');
+  }
+  if(/\b(shared storage|sync|synchroni[sz]e|google apps script)\b/.test(q)){
+    answers.push('The app supports local browser storage and can synchronise data through the configured Apps Script connection. Shared synchronisation works only when the Apps Script URL has been configured correctly.');
+  }
+  if(/\b(gemini|ai key|api key)\b/.test(q)){
+    answers.push('Gemini can be configured in the app AI settings. Keep the API key private. In the current browser-based design, a key stored in browser storage is not suitable protection for sensitive production use; a secured backend is recommended.');
+  }
+  if(/\b(assistant|chatbot|ask)\b/.test(q)){
+    answers.push('IVS Smart Assistant can explain known app workflows, search saved tasks across all three units, list tasks, and review task records for missing information. It should not be used as a source of official BOI policy or approval decisions.');
+  }
+  return answers.length ? answers.join('\n\n') : 'I can help with IVS Office Manager features and information saved in its Visa, Documentation and Verification task records. Please ask about a specific app feature or saved task.';
 }
 
 async function checkAiSupport(){
   if(getGeminiKey()){
-    setAiStatus(
-      'ready',
-      'Using Gemini for answers (needs internet). Falls back automatically if unavailable.'
-    );
+    setAiStatus('ready','Gemini is configured. If it is unavailable, the assistant will use built-in task search.');
     return;
   }
-
-  if(!('gpu' in navigator)){
+  if(!navigator.gpu){
     aiState = 'unsupported';
-    setAiStatus(
-      'unsupported',
-      'On-device AI needs a newer browser/computer - using built-in search on this device instead.'
-    );
+    setAiStatus('unsupported','On-device AI is not supported in this browser. Built-in app help and task search are still available.');
     return;
   }
-
-  setAiStatus(
-    '',
-    'On-device AI is available on this computer. It loads (one-time download) the first time you ask a question.'
-  );
+  setAiStatus('', 'On-device AI is available. The model downloads the first time it is used.');
 }
 
 async function ensureAiEngine(botBubble){
   if(aiState === 'ready') return aiEngine;
-  if(aiState === 'unsupported') return null;
-
-  if(!('gpu' in navigator)){
-    aiState = 'unsupported';
-    setAiStatus(
-      'unsupported',
-      'On-device AI isn\'t supported on this computer/browser - using built-in search instead.'
-    );
-    return null;
-  }
-
-  if(botBubble){
-    botBubble.textContent = 'Loading the on-device AI model (first time only, this can take a few minutes)...';
-  }
-
-  setAiStatus('loading', 'Loading on-device AI...');
-
+  if(aiState === 'unsupported' || !navigator.gpu) return null;
+  if(botBubble) botBubble.textContent = 'Loading on-device AI. This may take a few minutes the first time...';
+  setAiStatus('loading','Loading on-device AI...');
   if(!aiLoadPromise){
     aiState = 'loading';
-
     aiLoadPromise = (async () => {
       const mod = await window.__webllmPromise;
-
-      if(!mod){
-        throw new Error('web-llm library failed to load (no internet?)');
-      }
-
+      if(!mod) throw new Error('On-device AI library could not be loaded.');
       return await mod.CreateMLCEngine(AI_MODEL_ID, {
-        initProgressCallback: (report) => {
-          const pct = report && typeof report.progress === 'number'
-            ? Math.round(report.progress*100)
-            : null;
-
-          const msg = 'Loading the on-device AI model...' +
-            (pct!==null ? ' ' + pct + '%' : '');
-
+        initProgressCallback: report => {
+          const pct = report && typeof report.progress === 'number' ? Math.round(report.progress * 100) : null;
+          const msg = 'Loading on-device AI' + (pct === null ? '...' : ' ' + pct + '%');
           if(botBubble) botBubble.textContent = msg;
-          setAiStatus('loading', msg);
+          setAiStatus('loading',msg);
         }
       });
     })();
   }
-
   try{
     aiEngine = await aiLoadPromise;
     aiState = 'ready';
-
-    setAiStatus(
-      'ready',
-      'On-device AI is ready and answering from your saved tasks.'
-    );
-
+    setAiStatus('ready','On-device AI is ready. Answers are limited to the app and saved task context.');
     return aiEngine;
-
-  }catch(e){
+  }catch(error){
     aiState = 'unsupported';
-
-    setAiStatus(
-      'unsupported',
-      'Couldn\'t load the on-device AI on this computer - using built-in search instead.'
-    );
-
+    setAiStatus('unsupported','On-device AI could not be loaded. Built-in app help and task search remain available.');
     return null;
   }
 }
 
-function formatTaskForAI(r){
-  let s = r.unitLabel + ' - Task ' + (r.idx+1) + ': ' + r.task.title + '\n';
-
-  [
-    ['What the task is', r.task.intro],
-    ['Responsibilities', r.task.responsibilities],
-    ['Tools', r.task.tools]
-  ].forEach(pair => {
-    const txt = stripHtmlToText(pair[1].html);
-
-    if(txt){
-      s += pair[0] + ': ' + txt.replace(/\n/g, ' ') + '\n';
-    }
-  });
-
-  if(r.task.steps.length){
-    s += 'Steps:\n' + r.task.steps.map((st,i) => {
-      const notes = stripHtmlToText(st.notesHtml);
-
-      return (i+1) + '. ' + (st.text || '(empty)') +
-        (notes ? ' - ' + notes.replace(/\n/g,' ') : '');
-    }).join('\n') + '\n';
-  }
-
-  if(r.task.comments.length){
-    s += 'Comments:\n' +
-      r.task.comments.map(c => '- ' + c.text).join('\n') + '\n';
-  }
-
-  return s;
-}
-
-function buildContextForAI(query){
-  const lines = [];
-  const posMatch = handlePositionQuery(query);
-
-  if(posMatch && posMatch.task.title){
-    lines.push(formatTaskForAI(posMatch));
-
-  }else if(isListAllQuery(query)){
-    UNITS.forEach(u => {
-      lines.push('## ' + u.label);
-
-      const entries = (data[u.key] || [])
-        .map((t,i) => ({t:normalizeTask(t), i}))
-        .filter(x => x.t.title);
-
-      if(entries.length === 0){
-        lines.push('(no tasks added yet)');
-      }else{
-        entries.forEach(x => {
-          lines.push(
-            (x.i+1) + '. ' + x.t.title +
-            (x.t.steps.length ? ' - ' + x.t.steps.length + ' steps' : '')
-          );
-        });
-      }
+function formatTaskForAI(record){
+  const t = record.task;
+  const lines = [record.unitLabel + ' — Task ' + (record.idx + 1) + ': ' + t.title];
+  const fields = [
+    ['Introduction', ivsTaskText(t.intro)],
+    ['Responsibilities', ivsTaskText(t.responsibilities)],
+    ['Tools', ivsTaskText(t.tools)]
+  ];
+  fields.forEach(([label,value]) => { if(value) lines.push(label + ': ' + value); });
+  if(t.steps.length){
+    lines.push('Procedure steps:');
+    t.steps.forEach((step,i) => {
+      const note = stripHtmlToText(step.notesHtml || '');
+      lines.push((i+1) + '. ' + (step.text || '[empty step]') + (note ? ' — ' + note : ''));
     });
-
-  }else{
-    const results = searchTasks(query);
-
-    if(results.length === 0){
-      lines.push('(No closely matching task was found for this question.)');
-    }else{
-      results.forEach(r => lines.push(formatTaskForAI(r)));
-    }
   }
-
+  if(t.comments.length) lines.push('Comments: ' + t.comments.map(c => c.text || '').filter(Boolean).join(' | '));
   return lines.join('\n');
 }
 
-function buildAskSystemPrompt(context){
-  return 'You are an assistant inside an internal office app called IVS Office Manager, used by an ' +
-    'Investor Service Department with three units: Visa, Documentation, and Verification. ' +
-    'Answer the user\'s question using ONLY the office task information given below - never use ' +
-    'outside knowledge, and never make anything up. If the answer isn\'t contained in the ' +
-    'information below, say plainly that it hasn\'t been saved in the app, and suggest checking ' +
-    'with a supervisor or adding it. Keep answers short and practical.\n\n' +
-    'OFFICE TASK INFORMATION:\n' + context;
-}
-
-async function askGemini(query, botBubble){
-  const key = getGeminiKey();
-  if(!key) return false;
-
-  if(botBubble) botBubble.textContent = 'Asking Gemini...';
-
-  try{
-    const context = buildContextForAI(query);
-
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
-      {
-        method:'POST',
-        headers:{
-          'Content-Type':'application/json',
-          'x-goog-api-key': key
-        },
-        body:JSON.stringify({
-          system_instruction:{
-            parts:[{text:buildAskSystemPrompt(context)}]
-          },
-          contents:[
-            {
-              role:'user',
-              parts:[{text:query}]
-            }
-          ]
-        })
-      }
-    );
-
-    if(!res.ok){
-      throw new Error('Gemini request failed: ' + res.status);
-    }
-
-    const result = await res.json();
-
-    const answer =
-      result &&
-      result.candidates &&
-      result.candidates[0] &&
-      result.candidates[0].content &&
-      result.candidates[0].content.parts &&
-      result.candidates[0].content.parts[0]
-        ? result.candidates[0].content.parts[0].text.trim()
-        : '';
-
-    if(!answer) throw new Error('empty response');
-
-    botBubble.textContent = answer;
-    return true;
-
-  }catch(e){
-    return false;
+const ASK_STOPWORDS = new Set(['a','an','the','is','are','was','were','what','whats','which','who','how','why','when','where','of','for','to','in','on','at','by','with','about','me','my','you','your','please','can','could','would','will','do','does','did','tell','show','give','i','want','know','need','this','that','these','those','it','its','and','or','be','there','any','all','list','task','tasks']);
+function askStem(word){
+  word = word.toLowerCase();
+  if(word.length > 4){
+    if(word.endsWith('ing')) return word.slice(0,-3);
+    if(word.endsWith('ies')) return word.slice(0,-3) + 'y';
+    if(word.endsWith('ed')) return word.slice(0,-2);
+    if(word.endsWith('es')) return word.slice(0,-2);
+    if(word.endsWith('s')) return word.slice(0,-1);
   }
+  return word;
 }
-
-async function askAI(query, botBubble){
-  const gotGeminiAnswer = await askGemini(query, botBubble);
-  if(gotGeminiAnswer) return true;
-
-  const engine = await ensureAiEngine(botBubble);
-  if(!engine) return false;
-
-  try{
-    const context = buildContextForAI(query);
-
-    const messages = [
-      {
-        role:'system',
-        content:buildAskSystemPrompt(context)
-      },
-      {
-        role:'user',
-        content:query
-      }
-    ];
-
-    const reply = await engine.chat.completions.create({
-      messages,
-      temperature:0.2
+function askTokenize(value){
+  return (value || '').toLowerCase().replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w => w.length > 1 && !ASK_STOPWORDS.has(w)).map(askStem);
+}
+function askLevenshtein(a,b){
+  const dp = Array.from({length:a.length+1},() => new Array(b.length+1).fill(0));
+  for(let i=0;i<=a.length;i++) dp[i][0] = i;
+  for(let j=0;j<=b.length;j++) dp[0][j] = j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++) dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1] : 1 + Math.min(dp[i-1][j],dp[i][j-1],dp[i-1][j-1]);
+  return dp[a.length][b.length];
+}
+function askWordScore(a,b){
+  if(a === b) return 1;
+  if(b.startsWith(a) || a.startsWith(b)) return 0.7;
+  if(Math.min(a.length,b.length) >= 4 && askLevenshtein(a,b) <= 1) return 0.5;
+  return 0;
+}
+function searchTasks(query){
+  const queryTokens = askTokenize(query);
+  if(!queryTokens.length) return [];
+  const results = [];
+  ivsGetSavedTasks().forEach(record => {
+    const t = record.task;
+    const titleTokens = askTokenize(t.title);
+    const bodyTokens = askTokenize([
+      ivsTaskText(t.intro), ivsTaskText(t.responsibilities), ivsTaskText(t.tools),
+      ...t.steps.map(s => (s.text || '') + ' ' + stripHtmlToText(s.notesHtml || '')),
+      ...t.comments.map(c => c.text || '')
+    ].join(' '));
+    let score = 0;
+    queryTokens.forEach(qw => {
+      let titleBest = 0, bodyBest = 0;
+      titleTokens.forEach(tw => titleBest = Math.max(titleBest,askWordScore(qw,tw)));
+      bodyTokens.forEach(tw => bodyBest = Math.max(bodyBest,askWordScore(qw,tw)));
+      score += titleBest * 3 + bodyBest * 1.5;
     });
-
-    const answer =
-      reply &&
-      reply.choices &&
-      reply.choices[0] &&
-      reply.choices[0].message
-        ? reply.choices[0].message.content.trim()
-        : '';
-
-    botBubble.textContent = answer ||
-      'I wasn\'t able to generate an answer. Please try rephrasing.';
-
-    return true;
-
-  }catch(e){
-    return false;
-  }
+    if(t.title.toLowerCase().includes(query.toLowerCase().trim())) score += 5;
+    if(score > 0) results.push({...record,score});
+  });
+  results.sort((a,b) => b.score-a.score);
+  if(results.length > 1 && results[0].score >= results[1].score * 1.8) return results.slice(0,1);
+  return results.slice(0,6);
 }
 
-function openAsk(){
-  document.getElementById('askModal').classList.add('active');
-  document.getElementById('askInput').focus();
-
-  if(aiState === 'unchecked'){
-    checkAiSupport();
-  }
+const ASK_ORDINALS = {first:1,second:2,third:3,fourth:4,fifth:5,sixth:6,seventh:7,eighth:8,ninth:9,tenth:10,eleventh:11,twelfth:12,thirteenth:13};
+function extractOrdinalNumber(q){
+  const m = q.match(/\b(\d{1,3})(st|nd|rd|th)?\b/);
+  if(m) return parseInt(m[1],10);
+  for(const word in ASK_ORDINALS) if(new RegExp('\\b'+word+'\\b').test(q)) return ASK_ORDINALS[word];
+  return null;
 }
-
-function closeAsk(){
-  document.getElementById('askModal').classList.remove('active');
+function extractUnitFromQuery(q){
+  for(const unit of UNITS) if(new RegExp('\\b'+unit.key+'\\b').test(q)) return unit.key;
+  if(/\bvisa\b/.test(q)) return 'visa';
+  if(/\bdocumentation\b/.test(q)) return 'documentation';
+  if(/\bverification\b/.test(q)) return 'verification';
+  return null;
 }
-
-function isListAllQuery(query){
+function handlePositionQuery(query){
   const q = query.toLowerCase();
-
-  return /\ball tasks?\b|\bevery task\b|\ball units?\b|\ball three units?\b|\blist (all|everything|tasks)\b|\bshow (me )?(all|everything)\b|\bwhat tasks\b/.test(q);
+  if(!/\btask\b/.test(q)) return null;
+  const number = extractOrdinalNumber(q);
+  if(!number || number < 1) return null;
+  const unitKey = extractUnitFromQuery(q) || activeUnit;
+  const task = normalizeTask((data && data[unitKey] || [])[number-1]);
+  return {unitLabel:UNITS.find(u => u.key === unitKey).label,unitKey,idx:number-1,task};
 }
-
-function buildAllTasksBlocks(botBubble){
-  UNITS.forEach(u => {
-    const entries = (data[u.key] || [])
-      .map((t, i) => ({t:normalizeTask(t), i}))
-      .filter(x => x.t.title);
-
-    const block = document.createElement('div');
-    block.className = 'match-block';
-
-    const title = document.createElement('div');
-    title.className = 'match-title';
-    title.textContent = u.label;
-    block.appendChild(title);
-
-    if(entries.length === 0){
-      const note = document.createElement('div');
-      note.className = 'match-comment';
-      note.textContent = 'No tasks added yet in this unit.';
-      block.appendChild(note);
-
-    }else{
-      const ol = document.createElement('ol');
-
-      entries.forEach(x => {
-        const li = document.createElement('li');
-        const stepCount = x.t.steps.length;
-
-        li.textContent = x.t.title +
-          (stepCount > 0
-            ? ' (' + stepCount + ' step' + (stepCount===1?'':'s') + ')'
-            : '');
-
-        ol.appendChild(li);
-      });
-
-      block.appendChild(ol);
-    }
-
+function isListAllQuery(query){
+  return /\ball tasks?\b|\bevery task\b|\ball units?\b|\ball three units\b|\blist (all|everything|tasks)\b|\bshow (me )?(all|everything)\b|\bwhat tasks\b/i.test(query);
+}
+function isTaskAuditQuery(query){
+  return /\b(incomplete|incompletions|missing information|missing details|review|audit|check all|check the tasks|what is missing|empty fields|task quality)\b/i.test(query);
+}
+function ivsAuditTask(record){
+  const t = record.task;
+  const missing = [];
+  if(!t.title.trim()) missing.push('task title');
+  if(!ivsTaskText(t.intro)) missing.push('introduction');
+  if(!ivsTaskText(t.responsibilities)) missing.push('responsibilities');
+  if(!ivsTaskText(t.tools)) missing.push('tools');
+  if(!t.steps.length) missing.push('procedure steps');
+  else if(t.steps.some(s => !(s.text || '').trim())) missing.push('one or more empty procedure steps');
+  return missing;
+}
+function buildTaskAudit(botBubble){
+  const records = ivsGetSavedTasks();
+  const incomplete = records.map(r => ({record:r,missing:ivsAuditTask(r)})).filter(x => x.missing.length);
+  const summary = document.createElement('p');
+  summary.textContent = 'Reviewed ' + records.length + ' saved task(s). ' + incomplete.length + ' task(s) have one or more missing fields. This checks whether information is present; it does not judge whether the content is correct.';
+  botBubble.appendChild(summary);
+  if(!incomplete.length){
+    const ok = document.createElement('p'); ok.textContent = 'No missing core fields were detected in the saved tasks.'; botBubble.appendChild(ok); return;
+  }
+  incomplete.forEach(item => {
+    const block = document.createElement('div'); block.className = 'match-block';
+    const heading = document.createElement('div'); heading.className = 'match-title';
+    heading.textContent = item.record.unitLabel + ' — Task ' + (item.record.idx+1) + ': ' + item.record.task.title;
+    const detail = document.createElement('div'); detail.className = 'match-comment';
+    detail.textContent = 'Missing: ' + item.missing.join(', ');
+    block.appendChild(heading); block.appendChild(detail); botBubble.appendChild(block);
+  });
+}
+function renderMatchBlock(botBubble,record){
+  const block = document.createElement('div'); block.className = 'match-block';
+  const heading = document.createElement('div'); heading.className = 'match-title';
+  heading.textContent = record.task.title + ' (' + record.unitLabel + ', Task ' + (record.idx+1) + ')';
+  block.appendChild(heading);
+  const intro = ivsTaskText(record.task.intro);
+  if(intro){ const p=document.createElement('p'); p.textContent='Introduction: '+intro; block.appendChild(p); }
+  if(record.task.steps.length){
+    const label=document.createElement('p'); label.textContent='Procedure steps:'; block.appendChild(label);
+    const ol=document.createElement('ol');
+    record.task.steps.forEach(step=>{const li=document.createElement('li');li.textContent=step.text || '[empty step]';ol.appendChild(li);});
+    block.appendChild(ol);
+  }
+  if(record.task.comments.length){const c=document.createElement('div');c.className='match-comment';c.textContent='Latest comment: '+(record.task.comments[record.task.comments.length-1].text || '');block.appendChild(c);}
+  botBubble.appendChild(block);
+}
+function renderAllTasks(botBubble){
+  UNITS.forEach(unit=>{
+    const block=document.createElement('div');block.className='match-block';
+    const heading=document.createElement('div');heading.className='match-title';heading.textContent=unit.label;block.appendChild(heading);
+    const entries=ivsGetSavedTasks().filter(r=>r.unitKey===unit.key);
+    if(!entries.length){const p=document.createElement('p');p.textContent='No titled tasks have been saved in this unit.';block.appendChild(p);}
+    else {const ol=document.createElement('ol');entries.forEach(r=>{const li=document.createElement('li');li.textContent='Task '+(r.idx+1)+': '+r.task.title;ol.appendChild(li);});block.appendChild(ol);}
     botBubble.appendChild(block);
   });
 }
-
-const ASK_STOPWORDS = new Set([
-  'a','an','the','is','are','was','were','what','whats',"what's",
-  'which','who','whom','how','why','when','where','of','for',
-  'to','in','on','at','by','with','about','me','my','you','your',
-  'please','can','could','would','will','do','does','did','tell',
-  'show','give','i','want','know','need','this','that','these',
-  'those','it','its','and','or','be','there','any','all','list'
-]);
-
-function askStem(w){
-  w = w.toLowerCase();
-
-  if(w.length > 4){
-    if(w.endsWith('ing')) return w.slice(0,-3);
-    if(w.endsWith('ies')) return w.slice(0,-3) + 'y';
-    if(w.endsWith('ed')) return w.slice(0,-2);
-    if(w.endsWith('es')) return w.slice(0,-2);
-    if(w.endsWith('s')) return w.slice(0,-1);
-  }
-
-  return w;
+function buildContextForAI(query){
+  const position=handlePositionQuery(query);
+  if(position && position.task.title) return formatTaskForAI(position);
+  const matches=searchTasks(query);
+  if(!matches.length) return 'No matching saved task was found.';
+  return matches.map(formatTaskForAI).join('\n\n---\n\n');
 }
-
-function askTokenize(text){
-  return (text || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g,' ')
-    .split(/\s+/)
-    .filter(w => w.length > 1 && !ASK_STOPWORDS.has(w))
-    .map(askStem);
+function buildAskSystemPrompt(context){
+  return 'You are IVS Smart Assistant inside IVS Office Manager. Your scope is only this app and its saved Visa, Documentation and Verification task records. Do not answer unrelated general questions. Do not invent app features, official rules, task steps, dates or decisions. Use only the context below. If information is absent, say it is not saved in the app. Do not expose passwords, API keys or private account information. Keep the answer clear and practical.\n\nVERIFIED SAVED TASK CONTEXT:\n'+context;
 }
-
-function askLevenshtein(a,b){
-  const m = a.length;
-  const n = b.length;
-
-  const dp = Array.from(
-    {length:m+1},
-    () => new Array(n+1).fill(0)
-  );
-
-  for(let i=0;i<=m;i++) dp[i][0]=i;
-  for(let j=0;j<=n;j++) dp[0][j]=j;
-
-  for(let i=1;i<=m;i++){
-    for(let j=1;j<=n;j++){
-      dp[i][j] = a[i-1]===b[j-1]
-        ? dp[i-1][j-1]
-        : 1 + Math.min(
-            dp[i-1][j],
-            dp[i][j-1],
-            dp[i-1][j-1]
-          );
-    }
-  }
-
-  return dp[m][n];
-}
-
-function askWordScore(qWord, tWord){
-  if(qWord === tWord) return 1;
-  if(tWord.startsWith(qWord) || qWord.startsWith(tWord)) return 0.7;
-
-  if(
-    Math.min(qWord.length,tWord.length) >= 4 &&
-    askLevenshtein(qWord,tWord) <= 1
-  ){
-    return 0.5;
-  }
-
-  return 0;
-}
-
-function searchTasks(query){
-  const qTokens = askTokenize(query);
-  if(qTokens.length === 0) return [];
-
-  const rawQuery = query.toLowerCase().trim();
-  const results = [];
-
-  UNITS.forEach(u => {
-    (data[u.key] || []).forEach((taskRaw, idx) => {
-      const t = normalizeTask(taskRaw);
-      if(!t.title) return;
-
-      const titleTokens = askTokenize(t.title);
-
-      const stepTokens = askTokenize(
-        t.steps.map(s =>
-          s.text + ' ' + stripHtmlToText(s.notesHtml)
-        ).join(' ') + ' ' +
-        stripHtmlToText(t.intro.html) + ' ' +
-        stripHtmlToText(t.responsibilities.html) + ' ' +
-        stripHtmlToText(t.tools.html)
-      );
-
-      const commentTokens = askTokenize(
-        t.comments.map(c => c.text).join(' ')
-      );
-
-      let score = 0;
-
-      qTokens.forEach(qw => {
-        let bestTitle = 0;
-        let bestStep = 0;
-        let bestComment = 0;
-
-        titleTokens.forEach(tw => {
-          bestTitle = Math.max(bestTitle, askWordScore(qw, tw));
-        });
-
-        stepTokens.forEach(tw => {
-          bestStep = Math.max(bestStep, askWordScore(qw, tw));
-        });
-
-        commentTokens.forEach(tw => {
-          bestComment = Math.max(bestComment, askWordScore(qw, tw));
-        });
-
-        score += bestTitle*3 + bestStep*2 + bestComment*1;
-      });
-
-      if(rawQuery.length > 2 && t.title.toLowerCase().includes(rawQuery)){
-        score += 5;
-      }
-
-      if(score > 0){
-        results.push({
-          unitLabel:u.label,
-          idx,
-          task:t,
-          score
-        });
-      }
+async function askGemini(query,botBubble){
+  const key=getGeminiKey(); if(!key) return false;
+  try{
+    if(botBubble) botBubble.textContent='Checking the saved task information...';
+    const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({system_instruction:{parts:[{text:buildAskSystemPrompt(buildContextForAI(query))}]},contents:[{role:'user',parts:[{text:query}]}]})
     });
-  });
-
-  results.sort((a,b) => b.score - a.score);
-
-  if(
-    results.length > 1 &&
-    results[0].score >= results[1].score * 1.8
-  ){
-    return results.slice(0,1);
-  }
-
-  return results.slice(0,5);
+    if(!response.ok) throw new Error('Gemini request failed');
+    const result=await response.json();
+    const answer=result && result.candidates && result.candidates[0] && result.candidates[0].content && result.candidates[0].content.parts ? result.candidates[0].content.parts.map(p=>p.text||'').join('\n').trim() : '';
+    if(!answer) return false;
+    botBubble.textContent=answer; return true;
+  }catch(error){return false;}
 }
-
-const ASK_ORDINALS = {
-  first:1,
-  second:2,
-  third:3,
-  fourth:4,
-  fifth:5,
-  sixth:6,
-  seventh:7,
-  eighth:8,
-  ninth:9,
-  tenth:10,
-  eleventh:11,
-  twelfth:12,
-  thirteenth:13,
-  fourteenth:14,
-  fifteenth:15
-};
-
-function extractOrdinalNumber(q){
-  const m = q.match(/\b(\d{1,3})(st|nd|rd|th)?\b/);
-
-  if(m) return parseInt(m[1], 10);
-
-  for(const word in ASK_ORDINALS){
-    if(q.includes(word)) return ASK_ORDINALS[word];
-  }
-
-  return null;
+async function askAI(query,botBubble){
+  if(await askGemini(query,botBubble)) return true;
+  const engine=await ensureAiEngine(botBubble); if(!engine) return false;
+  try{
+    const reply=await engine.chat.completions.create({messages:[{role:'system',content:buildAskSystemPrompt(buildContextForAI(query))},{role:'user',content:query}],temperature:0.1});
+    const answer=reply && reply.choices && reply.choices[0] && reply.choices[0].message ? reply.choices[0].message.content.trim() : '';
+    if(!answer) return false;
+    botBubble.textContent=answer; return true;
+  }catch(error){return false;}
 }
-
-function extractUnitFromQuery(q){
-  for(const u of UNITS){
-    if(q.includes(u.key)) return u.key;
-  }
-
-  return null;
+function openAsk(){
+  const modal=document.getElementById('askModal'); if(modal) modal.classList.add('active');
+  const input=document.getElementById('askInput'); if(input) input.focus();
+  if(aiState==='unchecked') checkAiSupport();
 }
-
-function handlePositionQuery(query){
-  const q = query.toLowerCase();
-
-  const mentionsTask = /\btask\b/.test(q);
-  const mentionsOrdinalWord = Object.keys(ASK_ORDINALS).some(
-    w => q.includes(w)
-  );
-  const mentionsOrdinalSuffix = /\d(st|nd|rd|th)\b/.test(q);
-
-  if(!mentionsTask && !mentionsOrdinalWord && !mentionsOrdinalSuffix){
-    return null;
-  }
-
-  const num = extractOrdinalNumber(q);
-  if(!num || num < 1) return null;
-
-  const unitKey = extractUnitFromQuery(q) || activeUnit;
-  const idx = num - 1;
-  const arr = data[unitKey];
-
-  if(!arr || !arr[idx]) return null;
-
-  const t = normalizeTask(arr[idx]);
-  const label = UNITS.find(u => u.key === unitKey).label;
-
-  return {
-    unitLabel:label,
-    idx,
-    task:t
-  };
-}
-
-function renderMatchBlock(botBubble, r){
-  const block = document.createElement('div');
-  block.className = 'match-block';
-
-  const title = document.createElement('div');
-  title.className = 'match-title';
-
-  title.innerHTML = r.task.title +
-    ' <span class="match-unit">(' +
-    r.unitLabel + ', Task ' + (r.idx+1) +
-    ')</span>';
-
-  block.appendChild(title);
-
-  if(r.task.steps.length > 0){
-    const ol = document.createElement('ol');
-
-    r.task.steps.forEach(s => {
-      const li = document.createElement('li');
-      li.textContent = s.text || '(empty step)';
-      ol.appendChild(li);
-    });
-
-    block.appendChild(ol);
-  }
-
-  if(r.task.comments.length > 0){
-    const lastComment = r.task.comments[r.task.comments.length - 1];
-
-    const c = document.createElement('div');
-    c.className = 'match-comment';
-    c.textContent = 'Latest comment: ' + lastComment.text;
-
-    block.appendChild(c);
-  }
-
-  botBubble.appendChild(block);
-}
-
-function renderDeterministicAnswer(botBubble, query){
-  const posMatch = handlePositionQuery(query);
-
-  if(posMatch){
-    if(posMatch.task.title){
-      renderMatchBlock(botBubble, posMatch);
-    }else{
-      botBubble.textContent =
-        'Task ' + (posMatch.idx+1) + ' in ' +
-        posMatch.unitLabel +
-        ' hasn\'t been added yet - it\'s still empty.';
-    }
+function closeAsk(){const modal=document.getElementById('askModal');if(modal)modal.classList.remove('active');}
+function renderDeterministicAnswer(botBubble,query){
+  if(ivsIsAppHelpQuery(query)){botBubble.textContent=ivsAppHelpAnswer(query);return;}
+  if(isTaskAuditQuery(query)){buildTaskAudit(botBubble);return;}
+  const position=handlePositionQuery(query);
+  if(position){
+    if(position.task.title) renderMatchBlock(botBubble,position);
+    else botBubble.textContent='Task '+(position.idx+1)+' in '+position.unitLabel+' is currently empty.';
     return;
   }
-
-  if(isListAllQuery(query)){
-    buildAllTasksBlocks(botBubble);
-    return;
-  }
-
-  const results = searchTasks(query);
-
-  if(results.length === 0){
-    botBubble.textContent =
-      'I couldn\'t find anything about "' + query +
-      '" in the saved tasks. Try different keywords, or check that the task has been typed in and saved.';
-  }else{
-    results.forEach(r => renderMatchBlock(botBubble, r));
-  }
+  if(isListAllQuery(query)){renderAllTasks(botBubble);return;}
+  const matches=searchTasks(query);
+  if(!matches.length){botBubble.textContent='I could not find matching information in the saved task records. Try a task title, unit name, or a specific keyword.';return;}
+  matches.forEach(record=>renderMatchBlock(botBubble,record));
 }
-
 async function sendAskQuestion(){
-  const input = document.getElementById('askInput');
-  const query = input.value.trim();
-
-  if(!query) return;
-
-  input.value = '';
-
-  const emptyNote = document.getElementById('askEmptyNote');
-  if(emptyNote) emptyNote.remove();
-
-  const log = document.getElementById('askLog');
-
-  const userRow = document.createElement('div');
-  userRow.className = 'chat-row user';
-
-  const userBubble = document.createElement('div');
-  userBubble.className = 'chat-bubble';
-  userBubble.textContent = query;
-
-  userRow.appendChild(userBubble);
-  log.appendChild(userRow);
-
-  const botRow = document.createElement('div');
-  botRow.className = 'chat-row bot';
-
-  const botBubble = document.createElement('div');
-  botBubble.className = 'chat-bubble';
-
-  botRow.appendChild(botBubble);
-  log.appendChild(botRow);
-
-  log.scrollTop = log.scrollHeight;
-
-  const aiAnswered = await askAI(query, botBubble);
-
-  if(!aiAnswered){
-    renderDeterministicAnswer(botBubble, query);
+  const input=document.getElementById('askInput'); if(!input) return;
+  const query=input.value.trim(); if(!query) return;
+  input.value='';
+  const empty=document.getElementById('askEmptyNote');if(empty)empty.remove();
+  const log=document.getElementById('askLog');if(!log)return;
+  const userRow=document.createElement('div');userRow.className='chat-row user';
+  const userBubble=document.createElement('div');userBubble.className='chat-bubble';userBubble.textContent=query;userRow.appendChild(userBubble);log.appendChild(userRow);
+  const botRow=document.createElement('div');botRow.className='chat-row bot';
+  const botBubble=document.createElement('div');botBubble.className='chat-bubble';botRow.appendChild(botBubble);log.appendChild(botRow);
+  log.scrollTop=log.scrollHeight;
+  const appHelp=ivsIsAppHelpQuery(query);
+  const audit=isTaskAuditQuery(query);
+  const list=isListAllQuery(query);
+  const position=handlePositionQuery(query);
+  if(appHelp || audit || list || position){renderDeterministicAnswer(botBubble,query);}
+  else {
+    const aiAnswered=await askAI(query,botBubble);
+    if(!aiAnswered) renderDeterministicAnswer(botBubble,query);
   }
-
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop=log.scrollHeight;
 }
 
 // ---------- Init ----------
-
 initStorage();
-
-  // ---------- Init ----------
-  initStorage();
